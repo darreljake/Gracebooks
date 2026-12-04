@@ -938,3 +938,13 @@ Status: Done (code side); deploys with the push to main (hosting only - no rules
 - Follow-up (owner screenshot): a request filed as a **Cash Advance** but listing purchases already paid in its notes can be itemized while still `Submitted` - "Itemize as Reimbursement" converts it (`convertedFromCashAdvance`, `originalRequestedAmount`), with the original notes shown as reference and the difference from the requested amount. The Treasurer can also **Convert & Return to Staff** so the staff member itemizes it themselves (stays `Submitted`, `returnedForItemizing` note until staff save items). The requests list keeps its original table look (owner preferred it over cards); the item editor is cards on phones.
 - `cash-voucher.html?liquidationId=` prefills one particulars line per item for an itemized reimbursement.
 - Verified with a stubbed Firestore/Storage in Playwright: staff submit 2 items with a receipt each -> request ₱400.30 with per-item receipts; Treasurer approve -> release blocked until every item has a category -> 2 expenses with their own category, amount, item index and receipt.
+
+## Liquidation & reimbursements: staff privacy and clearer routing (2026-12-04)
+
+Status: Done (code side); deploys with the push to main (hosting + **firestore.rules**).
+
+- Owner report: every staff account saw the other staff's cash advances/reimbursements, and the Admin Assistant kept filing new Cash Advance requests with receipts instead of using Submit Liquidation on the advance the Treasurer assigned.
+- Staff now see and update only their own requests (rules + page query); Treasurer/Auditor see all. Council Dashboard reads `liquidationRequests` only for Treasurer/Auditor.
+- Staff "Mga cash advance na kailangang i-liquidate" card, Filipino guide on New Request, no receipt upload on a Cash Advance request, and a warning before a new Cash Advance while one is still unliquidated.
+- Treasurer can also send an itemized reimbursement (Submitted or Approved, not released) back to staff for correction.
+- Verified with a stubbed Firestore in Playwright (Admin Assistant sees only own rows; warning dialog; Submit Liquidation from the card opens the modal).

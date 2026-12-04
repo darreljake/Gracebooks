@@ -701,7 +701,7 @@
   const COUNCIL_ALLOWED_ROLES = ['Treasurer', 'Pastor', 'Auditor', 'Finance Chair', 'Chairperson', 'Finance Committee'];
   const CONTROLS_ROLES = ['Treasurer', 'Auditor'];                                   // section 9
   const ROLL_READ_ROLES = ['Treasurer', 'Membership Secretary', 'Deaconess', 'Pastor', 'Chairperson']; // membershipRoll rules
-  const LIQ_READ_ROLES = ['Treasurer', 'Auditor', 'Pastor', 'Deaconess', 'Admin Assistant'];           // liquidationRequests rules
+  const LIQ_READ_ROLES = ['Treasurer', 'Auditor'];           // liquidationRequests rules (staff read only their own requests)
   let activeUserProfile = null;
 
   const SHORT_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];

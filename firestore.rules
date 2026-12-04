@@ -155,14 +155,14 @@ service cloud.firestore {
     }
 
     match /liquidationRequests/{docId} {
-      // Read/update trust the Pastor/Deaconess/Admin Assistant role group as
-      // a whole, not just the individual requesterUid on the doc - a small
-      // church often has one of these staff complete the paperwork/receipts
-      // for a cash advance actually received by another (e.g. Admin
-      // Assistant liquidating on behalf of a Deaconess). requesterUid is
-      // still recorded at creation and can't be reassigned on update, so the
-      // audit trail of who originally requested the funds is unaffected.
-      allow read: if hasRole(['Treasurer', 'Auditor', 'Pastor', 'Deaconess', 'Admin Assistant']);
+      // Staff (Pastor/Deaconess/Admin Assistant) see and act on ONLY their own
+      // requests (requesterUid == their uid) - owner rule: one staff member
+      // must never see another's cash advances or reimbursements. The
+      // Treasurer and Auditor see every request. A staff list query must
+      // therefore filter where('requesterUid', '==', uid).
+      allow read: if hasRole(['Treasurer', 'Auditor'])
+        || (hasRole(['Pastor', 'Deaconess', 'Admin Assistant'])
+          && resource.data.requesterUid == request.auth.uid);
       // Staff may only file a new request awaiting review - never one that
       // already reads Approved/Released/Completed.
       allow create: if (hasRole(['Pastor', 'Deaconess', 'Admin Assistant'])
@@ -171,6 +171,7 @@ service cloud.firestore {
         || hasRole(['Treasurer']);
       allow update: if hasRole(['Treasurer'])
         || (hasRole(['Pastor', 'Deaconess', 'Admin Assistant'])
+          && resource.data.requesterUid == request.auth.uid
           && request.resource.data.requesterUid == resource.data.requesterUid
           && (
             // Edit or cancel a request while it is still awaiting review.
