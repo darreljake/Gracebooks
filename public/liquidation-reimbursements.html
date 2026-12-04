@@ -29,6 +29,11 @@
   @supports (-webkit-touch-callout: none) {
     html.installed-app input:not([type=checkbox]):not([type=radio]), html.installed-app select, html.installed-app textarea { font-size: max(16px, 1em); }
   }
+    .staff-guide { margin: 4px 0 14px; padding: 12px 14px; background: #f4f8fc; border-left: 4px solid #2e6da4; border-radius: 6px; font-size: 13px; line-height: 1.5; display: grid; gap: 8px; }
+    .staff-guide-warn { padding: 8px 10px; background: #fef5e7; border-left: 4px solid #b9770e; border-radius: 4px; color: #6e4a0b; }
+    .todo-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid #e5e8ec; }
+    .todo-row:first-child { border-top: none; }
+    .todo-return { margin-top: 4px; padding: 6px 8px; border-left: 4px solid #a93226; background: #fdecea; color: #7b241c; font-size: 12px; border-radius: 4px; }
 </style>
   <link rel="manifest" href="manifest.json"/>
   <meta name="theme-color" content="#8B0000"/>
@@ -252,6 +257,16 @@
       <div class="muted" style="margin-top:10px;">This does not deduct anything yet. After assigning, click "Release Payment" on the request below to actually disburse it — the fund you pick here will already be pre-selected there.</div>
     </div>
 
+    <div class="card" id="staff-todo-card" style="display:none; border-left: 5px solid #b9770e;">
+      <div class="card-header">
+        <div>
+          <h3 id="staff-todo-title">Mga cash advance na kailangang i-liquidate</h3>
+          <div class="muted">Ito ang mga cash advance na naibigay na sa iyo ng Treasurer. Dito mo ilalagay ang mga resibo: pindutin ang <strong>Submit Liquidation</strong> ng tamang cash advance. Huwag gumawa ng bagong request para rito.</div>
+        </div>
+      </div>
+      <div id="staff-todo-body"></div>
+    </div>
+
     <div class="card" id="request-card">
       <div class="card-header">
         <div>
@@ -259,12 +274,17 @@
           <div class="muted">Request a cash advance (liquidate later) or a reimbursement for expenses you already paid.</div>
         </div>
       </div>
+      <div class="staff-guide">
+        <div class="staff-guide-warn"><strong>⚠️ May cash advance ka na mula sa Treasurer?</strong> Huwag gumawa ng bagong request dito para sa mga resibo nito. Hanapin ang cash advance na iyon sa <strong>"Mga cash advance na kailangang i-liquidate"</strong> (o sa listahan sa ibaba) at pindutin ang <strong>Submit Liquidation</strong> — doon ilalagay ang lahat ng resibo.</div>
+        <div><strong>Cash Advance</strong> — humihingi ka ng pera <em>bago</em> bumili o gumastos, kaya <strong>wala pang resibo</strong>. Walang resibong ilalagay dito. Kapag na-release na ng Treasurer ang pera at nabili mo na ang mga kailangan, ilagay ang mga resibo sa <strong>Submit Liquidation</strong> ng cash advance na iyon.</div>
+        <div><strong>Reimbursement</strong> — <em>nagastos mo na</em> ang sarili mong pera at may resibo ka na; hinihingi mong maibalik ito. Ililista mo ang bawat gastos at ilalagay ang resibo ng bawat isa. Hindi ito para sa resibo ng cash advance na naibigay na sa iyo.</div>
+      </div>
       <div class="form-grid">
         <div>
           <label>Type</label>
           <select id="req-type" onchange="onRequestTypeChange()">
-            <option value="Cash Advance">Cash Advance (no receipts yet)</option>
-            <option value="Reimbursement">Reimbursement (I already paid)</option>
+            <option value="Cash Advance">Cash Advance — hihingi ng pera, wala pang resibo</option>
+            <option value="Reimbursement">Reimbursement — nagastos ko na, may resibo na</option>
           </select>
         </div>
         <div>
@@ -283,11 +303,12 @@
           <label>Notes</label>
           <textarea id="req-notes" placeholder="Purpose, event, reference number, or other details"></textarea>
         </div>
-        <div class="span-2" id="req-receipt-wrap">
+        <div class="span-2" id="req-receipt-wrap" style="display:none;">
           <label>Receipt / Proof <span id="receipt-hint" class="muted" style="text-transform:none;"></span></label>
           <input type="file" id="req-receipt" accept="image/*,.pdf" multiple />
           <div class="muted" id="receipt-note">Cash advances need no receipt now — you will attach them during liquidation.</div>
         </div>
+        <div class="span-2 muted" id="req-ca-note">Cash Advance: ilagay ang halagang kailangan at para saan ito. Walang resibo rito — ilalagay mo ang mga resibo sa <strong>Submit Liquidation</strong> kapag na-release na ang pera.</div>
         <div class="span-2 muted" id="req-itemize-note" style="display:none;">Next you will list each expense you paid (date, description, amount, suggested category) and attach the receipt(s) for each one, just like a liquidation. The amount to reimburse is the total of the items.</div>
         <button class="btn" id="submit-btn" onclick="submitRequest()">Submit Request</button>
       </div>
@@ -577,10 +598,9 @@
       return activeProfile && roles.includes(activeProfile.role);
     }
 
-    // Matches firestore.rules: any Pastor/Deaconess/Admin Assistant can act
-    // on any request in this group, not just the one they personally
-    // created - lets one of them complete liquidation/add receipts for a
-    // cash advance actually received by another.
+    // Staff roles that file and liquidate their own requests. Per
+    // firestore.rules each of them reads/updates ONLY requests whose
+    // requesterUid is their own uid - loadRequests() loads nothing else.
     function canSelfManageLiquidation() {
       return roleIs('Pastor', 'Deaconess', 'Admin Assistant');
     }
@@ -1075,17 +1095,20 @@
 
     function onRequestTypeChange() {
       const type = document.getElementById('req-type').value;
-      document.getElementById('receipt-note').textContent = type === 'Reimbursement'
-        ? 'Attach the receipts for the expenses you paid out of pocket. After submitting, open the request\'s Details to highlight the key lines on each receipt.'
-        : 'Cash advances need no receipt now — you will attach them during liquidation.';
+      document.getElementById('receipt-note').textContent = '';
       document.getElementById('receipt-hint').textContent = type === 'Reimbursement' ? '(recommended)' : '(optional)';
       // A reimbursement is itemized like a liquidation: its amount is the
       // total of the items and each item carries its own receipts, so the
       // single Amount/Receipt fields only apply to a cash advance.
       const itemized = type === 'Reimbursement';
       document.getElementById('req-amount-wrap').style.display = itemized ? 'none' : '';
-      document.getElementById('req-receipt-wrap').style.display = itemized ? 'none' : '';
+      // A cash advance request never carries receipts (they go on its
+      // Submit Liquidation once released), and a reimbursement attaches
+      // them per item - so the single receipt field stays hidden.
+      document.getElementById('req-receipt-wrap').style.display = 'none';
+      document.getElementById('req-receipt').value = '';
       document.getElementById('req-itemize-note').style.display = itemized ? '' : 'none';
+      document.getElementById('req-ca-note').style.display = itemized ? 'none' : '';
       document.getElementById('submit-btn').textContent = itemized ? 'Next: Itemize Expenses & Receipts' : 'Submit Request';
     }
 
@@ -1127,11 +1150,10 @@
     }
 
     async function loadRequests() {
-      // Pastor/Deaconess/Admin Assistant see every request in their group
-      // (not just their own) so any of them can complete liquidation for a
-      // cash advance actually received by another; Auditor already has
-      // Firestore read access to all requests and should see them too.
-      const canSeeAll = roleIs('Treasurer', 'Auditor') || canSelfManageLiquidation();
+      // Only the Treasurer and Auditor see every request. Pastor/Deaconess/
+      // Admin Assistant see ONLY their own (owner rule; firestore.rules
+      // enforces it, so this query must keep the requesterUid filter).
+      const canSeeAll = roleIs('Treasurer', 'Auditor');
       const snapshot = canSeeAll
         ? await db.collection('liquidationRequests').get()
         : await db.collection('liquidationRequests').where('requesterUid', '==', firebase.auth().currentUser.uid).get();
@@ -1150,12 +1172,19 @@
       const amount = parseFloat(document.getElementById('req-amount').value) || 0;
       const type = document.getElementById('req-type').value;
       const notes = document.getElementById('req-notes').value.trim();
-      const receiptFiles = Array.from(document.getElementById('req-receipt').files || []);
+      const receiptFiles = []; // a cash advance request carries no receipts
       if (type === 'Reimbursement') {
         if (!title || !date) return alert('Please complete date and particulars.');
         return openReimbursementItemsModal(null);
       }
       if (!title || !date || amount <= 0) return alert('Please complete date, particulars, and amount.');
+      const openAdvances = staffAdvancesToLiquidate();
+      if (openAdvances.length && !confirm(
+        `May ${openAdvances.length} cash advance ka na naibigay ng Treasurer na hindi pa nali-liquidate:\n\n`
+        + openAdvances.map(r => `• ${r.title || ''} (₱${fmt(r.amount)}, ${r.date || ''})`).join('\n')
+        + `\n\nKung ang ilalagay mo ay ang mga RESIBO ng cash advance na iyon, pindutin ang Cancel at gamitin ang "Submit Liquidation" ng cash advance na iyon.\n\nOK = ituloy ang BAGONG cash advance request (humihingi ng panibagong pera).`)) {
+        return;
+      }
       for (const file of receiptFiles) {
         if (!validateReceiptFile(file)) return;
       }
@@ -1841,25 +1870,39 @@
        per firestore.rules); returnedForItemizing flags it until the staff
        member saves items, which clears it. */
 
+    // Also used to send an already-itemized reimbursement back (missing or
+    // wrong receipts/items), from Submitted or Approved - it goes back to
+    // Submitted, the only state staff may edit.
     function canReturnForItemizing(row) {
-      return roleIs('Treasurer') && !!row && row.status === 'Submitted' && !row.releasedAt
-        && (isCashAdvance(row) || (row.type === 'Reimbursement' && !isAutoReimbursement(row) && !isItemizedReimbursement(row)))
-        && !row.returnedForItemizing;
+      if (!roleIs('Treasurer') || !row || row.releasedAt || row.returnedForItemizing) return false;
+      if (isCashAdvance(row)) return row.status === 'Submitted';
+      return row.type === 'Reimbursement' && !isAutoReimbursement(row)
+        && (row.status === 'Submitted' || (row.status === 'Approved' && isItemizedReimbursement(row)));
+    }
+
+    function returnButtonLabel(row) {
+      if (isCashAdvance(row)) return 'Convert & Return to Staff';
+      return isItemizedReimbursement(row) ? 'Return to Staff for Correction' : 'Return to Staff to Itemize';
     }
 
     function returnedForItemizingHtml(row) {
       if (!row.returnedForItemizing) return '';
       return `<div style="margin-top:6px; padding:6px 8px; border-left:4px solid #b9770e; background:#fef5e7; color:#7e5109; font-size:12px; border-radius:4px;">
-        <strong>Ibinalik para i-itemize${row.returnedForItemizingBy ? ' ni ' + escapeHtml(row.returnedForItemizingBy) : ''}:</strong> ${escapeHtml(row.returnedForItemizingNotes || 'Pakilista ang bawat item at i-link ang resibo nito.')}
+        <strong>Ibinalik sa iyo${row.returnedForItemizingBy ? ' ni ' + escapeHtml(row.returnedForItemizingBy) : ''}:</strong> ${escapeHtml(row.returnedForItemizingNotes || 'Pakilista ang bawat item at i-link ang resibo nito.')}
       </div>`;
     }
 
     async function returnForItemizing(id) {
       const row = requestRows.find(item => item.id === id);
       if (!canReturnForItemizing(row)) return;
-      const defaultNote = 'Pakilista ang bawat item (petsa, description, halaga) at i-link ang resibo ng bawat isa.';
+      const correcting = isItemizedReimbursement(row) && !isCashAdvance(row);
+      const defaultNote = correcting
+        ? 'Kulang o mali ang resibo/items. Pakitama at i-link ang tamang resibo sa bawat item.'
+        : 'Pakilista ang bawat item (petsa, description, halaga) at i-link ang resibo ng bawat isa.';
       const note = prompt(
-        `${isCashAdvance(row) ? `Gagawing Reimbursement ang "${row.title || ''}" (dating Cash Advance, ₱${fmt(row.amount)}) at ibabalik` : `Ibabalik ang "${row.title || ''}"`} kay ${row.requesterName || row.requesterRole || 'staff'} para siya ang mag-itemize.\n\nMensahe sa staff:`,
+        correcting
+          ? `Ibabalik ang "${row.title || ''}" kay ${row.requesterName || row.requesterRole || 'staff'} para itama${row.status === 'Approved' ? ' (babalik sa Submitted)' : ''}.\n\nAno ang kulang o mali?`
+          : `${isCashAdvance(row) ? `Gagawing Reimbursement ang "${row.title || ''}" (dating Cash Advance, ₱${fmt(row.amount)}) at ibabalik` : `Ibabalik ang "${row.title || ''}"`} kay ${row.requesterName || row.requesterRole || 'staff'} para siya ang mag-itemize.\n\nMensahe sa staff:`,
         defaultNote);
       if (note === null) return;
       const now = new Date().toISOString();
@@ -1869,6 +1912,7 @@
         returnedForItemizingNotes: note.trim() || defaultNote,
         returnedForItemizingBy: activeProfile.name || 'Treasurer',
         returnedForItemizingAt: now,
+        status: 'Submitted',
         updatedAt: now
       };
       if (isCashAdvance(row)) {
@@ -1880,7 +1924,9 @@
         await writeAuditLog('reimbursement_returned_for_itemizing', 'liquidationRequests', id,
           { type: row.type, status: row.status }, { ...after },
           `${isCashAdvance(row) ? 'Converted cash advance to reimbursement and returned' : 'Returned reimbursement'} "${row.title || id}" to ${row.requesterName || row.requesterRole || 'staff'} for itemizing`);
-        await notifyRole(row.requesterRole, `Ibinalik sa iyo ang "${row.title || ''}" para i-itemize bilang Reimbursement: ${after.returnedForItemizingNotes}`);
+        await notifyRole(row.requesterRole, correcting
+          ? `Ibinalik sa iyo ang reimbursement na "${row.title || ''}" para itama: ${after.returnedForItemizingNotes}`
+          : `Ibinalik sa iyo ang "${row.title || ''}" para i-itemize bilang Reimbursement: ${after.returnedForItemizingNotes}`);
         await loadRequests();
       } catch (error) {
         alert(error.message);
@@ -3284,7 +3330,7 @@
           actions.push(`<button class="btn btn-small" onclick="updateRequestStatus('${row.id}', 'Rejected')">Reject</button>`);
         }
         if (canReturnForItemizing(row)) {
-          actions.push(`<button class="btn btn-ghost btn-small" onclick="returnForItemizing('${row.id}')">${isCashAdvance(row) ? 'Convert & Return to Staff' : 'Return to Staff to Itemize'}</button>`);
+          actions.push(`<button class="btn btn-ghost btn-small" onclick="returnForItemizing('${row.id}')">${returnButtonLabel(row)}</button>`);
         }
         if (canItemizeReimbursement(row)) {
           actions.push(`<button class="btn btn-secondary btn-small" onclick="openReimbursementItemsModal('${row.id}')">${isItemizedReimbursement(row) ? 'Edit Items' : isCashAdvance(row) ? 'Itemize as Reimbursement' : 'Itemize'}</button>`);
@@ -3362,8 +3408,50 @@
       }).join('');
     }
 
+    // Staff: their own released cash advances still waiting for receipts
+    // (including ones the Treasurer sent back for correction).
+    function staffAdvancesToLiquidate() {
+      if (!canSelfManageLiquidation()) return [];
+      const uid = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+      return requestRows.filter(row => isCashAdvance(row) && row.status === 'Released' && row.requesterUid === uid);
+    }
+
+    // Staff: what needs their action, at the top of the page - the
+    // released advances to liquidate and requests returned to them.
+    function renderStaffTodo() {
+      const card = document.getElementById('staff-todo-card');
+      if (!card) return;
+      const uid = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+      const advances = staffAdvancesToLiquidate();
+      const returned = canSelfManageLiquidation()
+        ? requestRows.filter(row => row.returnedForItemizing && row.status === 'Submitted' && row.requesterUid === uid)
+        : [];
+      if (!advances.length && !returned.length) { card.style.display = 'none'; return; }
+      card.style.display = 'block';
+      document.getElementById('staff-todo-title').textContent = advances.length
+        ? `Mga cash advance na kailangang i-liquidate (${advances.length})`
+        : 'Ibinalik sa iyo ng Treasurer';
+      const advHtml = advances.map(row => `<div class="todo-row">
+          <div><strong>${escapeHtml(row.title || '')}</strong> · ₱${fmt(row.amount)}
+            <div class="muted">Na-release ${escapeHtml(String(row.releasedAt || row.date || '').slice(0, 10))}${row.assignedBy ? ' · inassign ng ' + escapeHtml(row.assignedBy) : ''}</div>
+            ${row.liquidationReturnedNotes ? `<div class="todo-return"><strong>Ibinalik para itama${row.liquidationReturnedBy ? ' ni ' + escapeHtml(row.liquidationReturnedBy) : ''}:</strong> ${escapeHtml(row.liquidationReturnedNotes)}</div>` : ''}
+          </div>
+          <button class="btn btn-small" onclick="openLiquidationModal('${escapeHtml(row.id)}')">${row.liquidationReturnedNotes ? 'Itama at i-Submit Liquidation' : 'Submit Liquidation'}</button>
+        </div>`).join('');
+      const retHtml = returned.map(row => `<div class="todo-row">
+          <div><strong>${escapeHtml(row.title || '')}</strong> · ${escapeHtml(typeLabel(row))}
+            ${returnedForItemizingHtml(row)}
+          </div>
+          <button class="btn btn-small" onclick="openReimbursementItemsModal('${escapeHtml(row.id)}')">${isItemizedReimbursement(row) ? 'Itama ang Items' : 'I-itemize'}</button>
+        </div>`).join('');
+      document.getElementById('staff-todo-body').innerHTML = advHtml
+        + (advances.length && returned.length ? '<div class="section-label" style="margin-top:12px;">Ibinalik sa iyo ng Treasurer</div>' : '')
+        + retHtml;
+    }
+
     function renderRequests() {
       renderSummary();
+      renderStaffTodo();
       renderPendingOverspend();
       const statusFilter = document.getElementById('status-filter').value;
       const rows = requestRows.filter(row => !statusFilter || row.status === statusFilter);
