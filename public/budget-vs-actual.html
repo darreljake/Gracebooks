@@ -542,9 +542,11 @@
         <label style="font-weight:500;"><input type="checkbox" id="wz-annualize" checked> <span id="wz-annualize-label">Annualize the current year</span></label>
       </div>
       <div class="wz-bulk">
-        <label for="wz-bulk-method">Method for all lines:</label>
+        <label for="wz-bulk-method">Use method:</label>
         <select id="wz-bulk-method"></select>
-        <button type="button" class="smart-btn" data-wz="bulk">Apply to all</button>
+        <label for="wz-bulk-scope">for</label>
+        <select id="wz-bulk-scope"></select>
+        <button type="button" class="smart-btn" data-wz="bulk">Apply</button>
       </div>
       <div id="wz-status" class="wz-status"></div>
     </div>
@@ -554,6 +556,7 @@
         <button type="button" class="wiz-btn active" data-wz-tab="income">💰 Income</button>
         <button type="button" class="wiz-btn" data-wz-tab="expense">🧾 Expense</button>
         <button type="button" class="wiz-btn" data-wz-tab="misc">🔎 Miscellaneous review <span id="wz-misc-count" class="wz-count"></span></button>
+        <button type="button" class="wiz-btn" data-wz-tab="desc">📘 Line descriptions</button>
         <button type="button" class="wiz-btn" data-wz-tab="map">🗂️ Historical records</button>
         <button type="button" class="wiz-btn" data-wz-tab="prev" style="background: #27ae60; color:white;">👁️ Preview</button>
       </div>
@@ -561,12 +564,15 @@
       <div id="wz-pane-income" class="wz-pane"></div>
       <div id="wz-pane-expense" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-misc" class="wz-pane" style="display:none;"></div>
+      <div id="wz-pane-desc" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-map" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-prev" class="wz-pane" style="display:none;"></div>
     </div>
 
     <div class="wiz-footer">
       <button type="button" class="wiz-footer-btn wiz-cancel-btn" data-wz="close">Cancel</button>
+      <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="print">🖨️ Print proposal</button>
+      <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="archive">📁 Save proposal to Report Archive</button>
       <button type="button" class="wiz-footer-btn wz-draft-btn" data-wz="draft">💾 Save draft</button>
       <button type="button" class="wiz-footer-btn wiz-finalize-btn" data-wz="finalize">✅ Finalize &amp; Apply</button>
     </div>
@@ -602,6 +608,9 @@
   .wz-text { width: 100%; min-width: 140px; padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; font-family: 'Poppins'; font-size: 12px; }
   .wz-why { font-size: 11px; color: #666; margin-top: 3px; line-height: 1.35; }
   .wz-filter { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; font-size: 12px; }
+  .wz-chk { display: block; font-size: 11px; color: #555; margin-top: 4px; white-space: nowrap; }
+  .wiz-table.wz-t tr.wz-confirm-row td { background: #fef9e7; }
+  .wz-doc-btn { background: #fff; color: #8B0000; border: 1px solid #8B0000 !important; }
   .wz-draft-btn { background: #fff; color: #1a5276; border: 1px solid #1a5276 !important; }
   @media (max-width: 700px) { .wz-status { margin-left: 0; width: 100%; } }
 </style>
@@ -2677,12 +2686,15 @@
 
   const METHODS = [
     { id: 'avg_inf', label: 'Average + inflation' },
+    { id: 'cagr', label: 'Growth % - geometric mean (CAGR)' },
+    { id: 'amean', label: 'Growth % - arithmetic mean' },
     { id: 'avg', label: 'Average (no inflation)' },
     { id: 'last_inf', label: 'Last year + inflation' },
     { id: 'last', label: 'Last year (as is)' },
     { id: 'trend', label: 'Trend (straight line)' },
     { id: 'budget_inf', label: 'Current budget + inflation' },
     { id: 'max', label: 'Highest year' },
+    { id: 'fixed', label: 'Fixed (same as current budget)' },
     { id: 'manual', label: 'Manual (type amount)' }
   ];
   const INFL_METHODS = new Set(['avg_inf', 'last_inf', 'budget_inf']);
@@ -2709,6 +2721,10 @@
   let histByYear = { income: {}, expense: {} };  // side -> year -> key -> amount (mapped)
   let histCats = { income: {}, expense: {} };    // side -> histKey -> { total, byYear }
   let miscLiveReady = false;
+  let lineLabels = { income: {}, expense: {} };  // side -> key -> groupKey -> { label, n, amt } (what the live entries were for)
+  let lastLiveDate = '';
+  let descState = { income: {}, expense: {} };   // side -> key -> description (settings/budgetLineDescriptions)
+  let descSaved = { income: {}, expense: {} };
   let activeTab = 'income';
   let dirty = false;
   let draftMeta = null;
@@ -2735,7 +2751,7 @@
     };
   }
   function buildLive() {
-    liveByYear = { income: {}, expense: {} };
+    liveByYear = { income: {}, expense: {} }; lineLabels = { income: {}, expense: {} }; lastLiveDate = '';
     const liveMonths = {};
     SIDES.forEach(side => {
       const match = liveKeyMatcher(side);
@@ -2749,6 +2765,12 @@
         if (!k) return;
         const yy = liveByYear[side][y] || (liveByYear[side][y] = {});
         yy[k] = (yy[k] || 0) + (parseFloat(d.amount) || 0);
+        if (ds > lastLiveDate && ds <= new Date().toISOString().slice(0, 10)) lastLiveDate = ds;
+        const lab = String((side === 'income' ? (d.budgetDetails || d.notes) : (d.sub || d.notes || d.payee)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (lab && !/^(n\/?a|none|others?|misc(ellaneous)?|-+)$/i.test(lab) && norm(lab) !== norm(lastSeg(k))) {
+          const lk = lineLabels[side][k] || (lineLabels[side][k] = {}); const g = groupKey(lab);
+          const x = lk[g] || (lk[g] = { label: lab, n: 0, amt: 0 }); x.n++; x.amt += parseFloat(d.amount) || 0;
+        }
       });
     });
     return liveMonths;
@@ -2835,15 +2857,22 @@
       const slope = den ? num / den : 0;
       trend = Math.max(0, avg + slope * (year - mx));
     }
+    // Yearly growth over the basis years. Geometric = compound rate from the first to the last year with a positive amount
+    // (CAGR); arithmetic = plain mean of the year-to-year % changes (only pairs whose earlier year is positive).
+    let geo = null, arith = null;
+    const pos = vals.map((v, i) => ({ v, y: years[i].y })).filter(p => p.v > 0);
+    if (pos.length >= 2 && pos[pos.length - 1].y > pos[0].y) geo = Math.pow(pos[pos.length - 1].v / pos[0].v, 1 / (pos[pos.length - 1].y - pos[0].y)) - 1;
+    const ch = []; for (let i = 1; i < vals.length; i++) if (vals[i - 1] > 0) ch.push(vals[i] / vals[i - 1] - 1);
+    if (ch.length) arith = ch.reduce((s2, v) => s2 + v, 0) / ch.length;
     const cur = Number((prevBudget[side] || {})[key]) || 0;
-    return { vals, avg, last, max, trend, cur, hasData: vals.some(v => v) };
+    return { vals, avg, last, max, trend, cur, geo, arith, hasData: vals.some(v => v) };
   }
   function defaultMethod(side, key) {
     const c = calc(side, key);
     return (!c.hasData && c.cur > 0) ? 'budget_inf' : 'avg_inf';
   }
   function stateOf(side, key) {
-    return lineState[side][key] || (lineState[side][key] = { method: defaultMethod(side, key), infl: null, amount: null });
+    return lineState[side][key] || (lineState[side][key] = { method: defaultMethod(side, key), infl: null, amount: null, note: '', confirm: false });
   }
   function proposed(side, key) {
     const st = stateOf(side, key); const c = calc(side, key); const f = 1 + inflOf(st) / 100;
@@ -2854,6 +2883,9 @@
       case 'trend': return Math.round(c.trend);
       case 'budget_inf': return Math.round(c.cur * f);
       case 'max': return Math.round(c.max);
+      case 'fixed': return Math.round(c.cur);
+      case 'cagr': return Math.round(c.last * (1 + (c.geo === null ? 0 : c.geo)));
+      case 'amean': return Math.round(c.last * (1 + (c.arith === null ? 0 : c.arith)));
       case 'manual': return Math.round(Number(st.amount) || 0);
       default: return Math.round(c.avg * f);
     }
@@ -2865,33 +2897,37 @@
     return `<span class="${d > 0 ? 'wz-up' : 'wz-down'}">${d > 0 ? '+' : ''}${d.toFixed(1)}%</span>`;
   };
 
+  const pct = v => v === null || v === undefined ? '–' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
+  const growthHtml = c => (c.geo === null && c.arith === null) ? '<span class="wz-muted">–</span>'
+    : `<span title="Geometric mean (CAGR)">geo ${pct(c.geo)}</span><br><span class="wz-muted" title="Arithmetic mean of yearly changes">avg ${pct(c.arith)}</span>`;
   function renderLines(side) {
     const pane = $('wz-pane-' + side);
     const ls = lines(side);
     if (!ls.length) { pane.innerHTML = `<div class="wz-note warn">No ${side} accounts set up yet. Add them in Setup Budget first.</div>`; return; }
     const last = years[years.length - 1];
+    const ncol = years.length + 9;
     let html = `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th>${years.map(yi => `<th class="n">${yearHead(yi)}</th>`).join('')}
-      <th class="n">Average</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${last ? last.y : 'last yr'}</th></tr></thead><tbody>`;
+      <th class="n">Average</th><th class="n">Growth / yr</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${prevYear} budget</th><th>Notes / for confirmation</th></tr></thead><tbody>`;
     let curMain = null; const tot = { vals: years.map(() => 0), avg: 0, cur: 0, prop: 0 };
     ls.forEach(key => {
       const m = mainOf(key);
-      if (m !== curMain && key.includes(' - ')) { curMain = m; html += `<tr class="wz-group"><td colspan="${years.length + 7}">${esc(m)}</td></tr>`; }
+      if (m !== curMain && key.includes(' - ')) { curMain = m; html += `<tr class="wz-group"><td colspan="${ncol}">${esc(m)}</td></tr>`; }
       else if (!key.includes(' - ')) curMain = null;
       const c = calc(side, key); const st = stateOf(side, key); const p = proposed(side, key);
       c.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += c.avg; tot.cur += c.cur; tot.prop += p;
       const label = key.includes(' - ') ? key.slice(m.length + 3) : key;
       const useInfl = INFL_METHODS.has(st.method);
-      html += `<tr data-side="${side}" data-key="${esc(key)}"><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '<span class="wz-muted">–</span>'}</td>`).join('')}
-        <td class="n">${peso(c.avg)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
+      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '<span class="wz-muted">–</span>'}</td>`).join('')}
+        <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
         <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
         <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
         <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}"></td>
-        <td class="n">${deltaHtml(p, last ? c.vals[c.vals.length - 1] : 0)}</td></tr>`;
+        <td class="n">${deltaHtml(p, c.cur)}</td>
+        <td><input type="text" class="wz-text" data-f="note" maxlength="300" value="${esc(st.note || '')}" placeholder="Basis / dahilan"><label class="wz-chk"><input type="checkbox" data-f="confirm"${st.confirm ? ' checked' : ''}> For confirmation (District / Annual Conference)</label></td></tr>`;
     });
-    html += `<tr class="wz-total"><td>Total ${side}</td>${tot.vals.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td class="n">${peso(tot.avg)}</td><td class="n">${peso(tot.cur)}</td><td></td><td></td><td class="n">${peso(tot.prop)}</td><td class="n">${deltaHtml(tot.prop, tot.vals.length ? tot.vals[tot.vals.length - 1] : 0)}</td></tr>`;
+    html += `<tr class="wz-total"><td>Total ${side}</td>${tot.vals.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td class="n">${peso(tot.avg)}</td><td></td><td class="n">${peso(tot.cur)}</td><td></td><td></td><td class="n">${peso(tot.prop)}</td><td class="n">${deltaHtml(tot.prop, tot.cur)}</td><td></td></tr>`;
     html += '</tbody></table></div>';
-    const unmatchedLive = unmatchedLiveNote(side);
-    pane.innerHTML = html + unmatchedLive;
+    pane.innerHTML = html + unmatchedLiveNote(side);
   }
   function unmatchedLiveNote(side) {
     const misc = miscItems.filter(i => i.side === side);
@@ -3080,11 +3116,12 @@
   }
 
   function renderActive() {
-    ['income', 'expense', 'misc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).style.display = t === activeTab ? '' : 'none'; });
+    ['income', 'expense', 'misc', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).style.display = t === activeTab ? '' : 'none'; });
     document.querySelectorAll('#wizardModal [data-wz-tab]').forEach(b => b.classList.toggle('active', b.dataset.wzTab === activeTab));
     if (activeTab === 'income' || activeTab === 'expense') renderLines(activeTab);
     else if (activeTab === 'misc') renderMisc();
     else if (activeTab === 'map') renderMap();
+    else if (activeTab === 'desc') renderDesc();
     else renderPreview();
   }
   function recomputeAll() { buildYears(); buildMisc(); basisNote(); renderActive(); }
@@ -3097,14 +3134,19 @@
     year = currentYear; prevYear = year - 1;
     $('wizard-modal-title').textContent = `🪄 Budget Wizard for ${year}`;
     $('wz-bulk-method').innerHTML = METHODS.filter(m => m.id !== 'manual').map(m => `<option value="${m.id}">${m.label}</option>`).join('');
+    const groupOpts = side => [...new Set(lines(side).map(mainOf))].map(m => `<option value="group|${side}|${esc(m)}">${side === 'income' ? 'Income' : 'Expense'}: ${esc(m)}</option>`).join('');
+    $('wz-bulk-scope').innerHTML = `<option value="all">All lines</option><option value="side|income">All income lines</option><option value="side|expense">All expense lines</option>${groupOpts('income')}${groupOpts('expense')}`;
     $('wizardModal').classList.add('active');
-    ['income', 'expense', 'misc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
+    ['income', 'expense', 'misc', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
     $('wz-basis-note').className = 'wz-note'; $('wz-basis-note').textContent = 'Loading past records…';
     $('wz-status').textContent = '';
     const histP = db.collection('historicalAnnual').get().then(s => { histOk = true; const o = {}; s.docs.forEach(d => { const x = d.data(); if (Number(x.year)) o[Number(x.year)] = x; }); return o; })
       .catch(e => { console.warn('historicalAnnual', e && e.message); histOk = false; return {}; });
     const miscP = window.GraceBooksMiscLines ? window.GraceBooksMiscLines.ready().catch(() => false) : Promise.resolve(false);
-    const [h, pb, map, draft, miscOk] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP]);
+    const [h, pb, map, draft, miscOk, descDoc] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP, getDoc('settings', 'budgetLineDescriptions')]);
+    descState = { income: {}, expense: {} };
+    ((descDoc && descDoc.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.key) descState[i.side][i.key] = String(i.description || ''); });
+    descSaved = { income: { ...descState.income }, expense: { ...descState.expense } };
     hist = h; miscLiveReady = !!miscOk;
     prevBudget = { income: (pb && pb.income) || {}, expense: (pb && pb.expense) || {} };
     savedMap = { income: {}, expense: {} };
@@ -3114,7 +3156,7 @@
       if (draft.basisYears) $('wz-basis').value = String(draft.basisYears);
       if (Number.isFinite(Number(draft.inflation))) $('wz-infl').value = String(draft.inflation);
       if (typeof draft.annualize === 'boolean') $('wz-annualize').checked = draft.annualize;
-      (draft.lines || []).forEach(l => { if (l && SIDES.includes(l.side) && l.key) lineState[l.side][l.key] = { method: METHODS.some(m => m.id === l.method) ? l.method : 'avg_inf', infl: l.infl ?? null, amount: l.amount ?? null }; });
+      (draft.lines || []).forEach(l => { if (l && SIDES.includes(l.side) && l.key) lineState[l.side][l.key] = { method: METHODS.some(m => m.id === l.method) ? l.method : 'avg_inf', infl: l.infl ?? null, amount: l.amount ?? null, note: l.note || '', confirm: !!l.confirm }; });
       (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '' }; });
       draftMeta = draft;
       $('wz-status').textContent = `Draft loaded (saved ${String(draft.updatedAt || '').slice(0, 10)}${draft.updatedBy && draft.updatedBy.name ? ' by ' + draft.updatedBy.name : ''}${draft.finalizedAt ? ' · finalized ' + String(draft.finalizedAt).slice(0, 10) : ''}).`;
@@ -3129,7 +3171,7 @@
   function draftPayload(extra) {
     const user = firebase.auth().currentUser;
     const linesOut = [];
-    SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); linesOut.push({ side, key: k, method: st.method, infl: st.infl === '' ? null : (st.infl ?? null), amount: st.method === 'manual' ? Math.round(Number(st.amount) || 0) : null, proposed: proposed(side, k) }); }));
+    SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); linesOut.push({ side, key: k, method: st.method, infl: st.infl === '' ? null : (st.infl ?? null), amount: st.method === 'manual' ? Math.round(Number(st.amount) || 0) : null, proposed: proposed(side, k), note: String(st.note || '').slice(0, 300), confirm: !!st.confirm }); }));
     const miscOut = Object.entries(miscState).filter(([, v]) => v && (v.decision || v.note)).map(([id, v]) => {
       const it = miscItems.find(i => i.id === id);
       return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
@@ -3156,6 +3198,7 @@
     try {
       await db.collection('settings').doc('budgetWizard-' + year).set(p);
       await db.collection('settings').doc('budgetWizardHistoryMap').set(mapPayload());
+      await saveDescriptions();
       const decided = p.misc.filter(m => m.decision).length;
       if (!extra) await audit('budget_wizard_draft_saved', 'settings/budgetWizard-' + year, null, { basisYears: p.basisYears, inflation: p.inflation, lines: p.lines.length, miscDecided: decided },
         `Saved the ${year} Budget Wizard draft (${p.lines.length} lines, ${decided} Miscellaneous decisions)`);
@@ -3198,6 +3241,144 @@
     alert(`✅ ${year} budget finalized and applied.`);
   }
 
+
+  // ── budget line descriptions: what each line covers (anything outside it is Miscellaneous / Unbudgeted) ──
+  // Kept for every year in settings/budgetLineDescriptions = { items: [{ side, key, description }], updatedAt, updatedBy }.
+  const descSuggest = (side, key) => Object.values(lineLabels[side][key] || {}).sort((a, b) => b.n - a.n || b.amt - a.amt).slice(0, 6);
+  function renderDesc() {
+    const pane = $('wz-pane-desc');
+    let html = `<div class="wz-note">Isulat kung anong gastos o kita ang <strong>sakop</strong> ng bawat budget line (hal. "Electricity - Meralco bill ng church at parsonage"). Ang hindi pasok sa description ay dapat i-record bilang <strong>Miscellaneous (Unbudgeted)</strong>. Ang "From records" ay ang mga madalas na particulars ng mga entry na naka-record na sa linyang iyon - pindutin ang <strong>Use</strong> para gawing simula ng description. Nase-save ito kasama ng Save draft at kasama sa proposal para sa Finance Committee.</div>`;
+    SIDES.forEach(side => {
+      const ls = lines(side); if (!ls.length) return;
+      html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Income lines' : '🧾 Expense lines'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th style="min-width:280px;">Description - sakop ng linyang ito</th><th>From records</th></tr></thead><tbody>`;
+      ls.forEach(key => {
+        const sug = descSuggest(side, key);
+        html += `<tr data-side="${side}" data-key="${esc(key)}"><td><strong>${esc(key)}</strong></td><td><textarea class="wz-text" rows="2" maxlength="500" data-f="desc" placeholder="Hal. kasama: ...; hindi kasama: ...">${esc(descState[side][key] || '')}</textarea></td>
+          <td>${sug.length ? `<span class="wz-muted">${sug.map(x => `${esc(x.label)} (${x.n})`).join(', ')}</span><br><button type="button" class="smart-btn" data-wz="usedesc">Use</button>` : '<span class="wz-muted">–</span>'}</td></tr>`;
+      });
+      html += '</tbody></table></div>';
+    });
+    pane.innerHTML = html;
+  }
+  function descChanged() {
+    return SIDES.some(side => { const a = descState[side], b = descSaved[side]; return [...new Set(Object.keys(a).concat(Object.keys(b)))].some(k => (a[k] || '') !== (b[k] || '')); });
+  }
+  async function saveDescriptions() {
+    if (!descChanged()) return;
+    const items = []; SIDES.forEach(side => Object.entries(descState[side]).forEach(([key, d]) => { const t = String(d || '').trim().slice(0, 500); if (t) items.push({ side, key, description: t }); }));
+    const user = firebase.auth().currentUser;
+    const before = []; SIDES.forEach(side => Object.entries(descSaved[side]).forEach(([key, d]) => { if (d) before.push({ side, key, description: d }); }));
+    await db.collection('settings').doc('budgetLineDescriptions').set({ items, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' } });
+    await audit('budget_line_descriptions_saved', 'settings/budgetLineDescriptions', { items: before }, { items }, `Updated budget line descriptions (${items.length} line(s) described)`);
+    descSaved = { income: { ...descState.income }, expense: { ...descState.expense } };
+  }
+  // Prior-year budget vs actual (the basis the Finance Committee reviews): the prior year's own budget against what was
+  // actually recorded, never annualized.
+  function priorBva(side, key) {
+    const yi = allYears.find(x => x.y === prevYear);
+    const actual = !yi ? null : (yi.source === 'live' ? ((liveByYear[side][prevYear] || {})[key] || 0) : ((histByYear[side][prevYear] || {})[key] || 0));
+    return { budget: Number((prevBudget[side] || {})[key]) || 0, actual };
+  }
+
+  // ── proposal document for the Finance Committee (print / Report Archive) ──
+  // Built only from the wizard's own figures; nothing here writes budgets/<year>.
+  const mLabel = st => { const m = METHODS.find(x => x.id === st.method) || {}; return (m.label || '') + (INFL_METHODS.has(st.method) ? ` (${inflOf(st)}%)` : ''); };
+  function proposalBody() {
+    const { res, newKeys, problems } = buildProposal();
+    const sum = o => Object.values(o).reduce((t, v) => t + (Number(v) || 0), 0);
+    const last = years[years.length - 1];
+    const ti = sum(res.income), te = sum(res.expense), net = ti - te;
+    const curTot = side => sum(prevBudget[side] || {});
+    const lastTot = side => last ? lines(side).reduce((t, k) => t + amtFor(side, k, last), 0) : 0;
+    const chg = (p, b) => b ? `${p >= b ? '+' : ''}${((p - b) / b * 100).toFixed(1)}%` : (p ? 'new' : '–');
+    const yh = years.map(yi => `<th class="n">${yi.y}${yi.source === 'live' ? '' : '*'}${yi.partial && yi.factor > 1 ? '†' : ''}</th>`).join('');
+    let h = `<style>@page { size: A4 landscape; margin: 12mm; } body { padding: 18px; } table { font-size: 11px; } th, td { padding: 5px 6px; vertical-align: top; }
+      .n { text-align: right; white-space: nowrap; } .grp td { background: #f4f6f7; font-weight: bold; color: #8B0000; } .tot td { font-weight: bold; border-top: 2px solid #8B0000; }
+      .draft { background: #fef5e7; border: 1px solid #e67e22; padding: 10px 12px; font-size: 12px; margin-bottom: 14px; line-height: 1.5; }
+      .cards { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; } .card { flex: 1; min-width: 180px; border: 1px solid #ddd; border-top: 4px solid #8B0000; padding: 10px; }
+      .card b { display: block; font-size: 18px; margin-top: 4px; } .muted { color: #777; font-size: 10px; } .flag { background: #fef9e7; } .note { font-size: 10px; color: #555; }</style>
+      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after review and after the District / Annual Conference confirm their figures.</div>
+      <div class="cards"><div class="card">Proposed income<b>${peso(ti)}</b><span class="muted">${prevYear} budget ${peso(curTot('income'))}${last ? ` · ${last.y} actual ${peso(lastTot('income'))}` : ''}</span></div>
+      <div class="card">Proposed expense<b>${peso(te)}</b><span class="muted">${prevYear} budget ${peso(curTot('expense'))}${last ? ` · ${last.y} actual ${peso(lastTot('expense'))}` : ''}</span></div>
+      <div class="card">Net position<b>${net < 0 ? '-' : ''}${peso(Math.abs(net))}</b><span class="muted">${net >= 0 ? 'surplus' : 'deficit'}</span></div></div>`;
+    if (problems.length) h += `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>`;
+    SIDES.forEach(side => {
+      const title = side === 'income' ? 'Income' : 'Expenses';
+      h += `<h3>${title}</h3><table><thead><tr><th>Line</th>${yh}<th class="n">Growth / yr<br>(geo · avg)</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">Change</th><th>Basis</th><th>Notes</th></tr></thead><tbody>`;
+      const keys = lines(side).concat(newKeys[side]);
+      const groups = []; keys.forEach(k => { const m = k.includes(' - ') ? mainOf(k) : '(other)'; let g = groups.find(x => x.m === m); if (!g) groups.push(g = { m, keys: [] }); g.keys.push(k); });
+      groups.forEach(g => {
+        h += `<tr class="grp"><td colspan="${years.length + 7}">${esc(g.m)}</td></tr>`;
+        let gc = 0, gp = 0; const gv = years.map(() => 0);
+        g.keys.forEach(k => {
+          const isNew = newKeys[side].includes(k); const st = isNew ? { method: '', note: '', confirm: false } : stateOf(side, k);
+          const c = isNew ? { vals: years.map(() => 0), geo: null, arith: null, cur: 0 } : calc(side, k);
+          const p = res[side][k] || 0; gc += c.cur; gp += p; c.vals.forEach((v, i) => { gv[i] += v; });
+          const add = additions().filter(a => a.key === k).map(a => `incl. ${a.it.label} ${peso(a.amt)} (Misc. review)`).join('; ');
+          const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
+          h += `<tr${st.confirm ? ' class="flag"' : ''}><td>${esc(label)}${isNew ? ' <i>(new line)</i>' : ''}${st.confirm ? ' <b>[for confirmation]</b>' : ''}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '–'}</td>`).join('')}
+            <td class="n">${c.geo === null && c.arith === null ? '–' : `${pct(c.geo)} · ${pct(c.arith)}`}</td><td class="n">${c.cur ? peso(c.cur) : '–'}</td><td class="n"><b>${peso(p)}</b></td><td class="n">${chg(p, c.cur)}</td>
+            <td>${isNew ? 'Miscellaneous review' : esc(mLabel(st))}</td><td class="note">${esc([st.note, add].filter(Boolean).join(' · '))}</td></tr>`;
+        });
+        h += `<tr class="tot"><td>Total ${esc(g.m)}</td>${gv.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td></td><td class="n">${peso(gc)}</td><td class="n">${peso(gp)}</td><td class="n">${chg(gp, gc)}</td><td colspan="2"></td></tr>`;
+      });
+      h += `<tr class="tot"><td>TOTAL ${title.toUpperCase()}</td>${years.map(() => '<td></td>').join('')}<td></td><td class="n">${peso(curTot(side))}</td><td class="n">${peso(sum(res[side]))}</td><td class="n">${chg(sum(res[side]), curTot(side))}</td><td colspan="2"></td></tr></tbody></table>`;
+    });
+    {
+      const yi = allYears.find(x => x.y === prevYear);
+      const thru = yi && yi.source === 'live' && yi.partial ? ` (actual recorded through ${esc(lastLiveDate || 'today')})` : '';
+      h += `<h3>${prevYear} Budget vs Actual - basis for ${year}${thru}</h3>`;
+      if (!yi) h += `<p class="note">No ${prevYear} records yet.</p>`;
+      else SIDES.forEach(side => {
+        const isInc = side === 'income';
+        let tb = 0, ta = 0;
+        const rows = lines(side).map(k => { const r = priorBva(side, k); if (!r.budget && !r.actual) return ''; tb += r.budget; ta += r.actual;
+          const v = r.actual - r.budget; const used = r.budget ? r.actual / r.budget * 100 : null;
+          const flag = r.budget ? (isInc ? (used < 90 ? 'below target' : used > 110 ? 'above target' : 'on target') : (used > 100 ? 'over budget' : used < 75 ? 'well under budget' : 'within budget')) : 'no budget';
+          return `<tr${(!isInc && used > 100) || (isInc && used !== null && used < 90) ? ' class="flag"' : ''}><td>${esc(k)}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${peso(r.actual)}</td><td class="n">${v >= 0 ? '+' : '-'}${peso(Math.abs(v))}</td><td class="n">${used === null ? '–' : used.toFixed(1) + '%'}</td><td>${flag}</td></tr>`; }).join('');
+        h += `<h4>${isInc ? 'Income' : 'Expenses'}</h4><table><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${prevYear} actual</th><th class="n">Variance</th><th class="n">${isInc ? '% achieved' : '% used'}</th><th>Remark</th></tr></thead><tbody>${rows || `<tr><td colspan="6">No ${side} lines.</td></tr>`}
+          <tr class="tot"><td>TOTAL</td><td class="n">${peso(tb)}</td><td class="n">${peso(ta)}</td><td class="n">${ta - tb >= 0 ? '+' : '-'}${peso(Math.abs(ta - tb))}</td><td class="n">${tb ? (ta / tb * 100).toFixed(1) + '%' : '–'}</td><td></td></tr></tbody></table>`;
+      });
+      const mi = miscItems.filter(i => Math.abs(i.byYear[prevYear] || 0) >= 0.005);
+      if (mi.length) h += `<p class="note">Also spent/received outside the budget in ${prevYear} (Miscellaneous / Unbudgeted): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])} (${i.side})`).join('; ')}.</p>`;
+    }
+    const described = []; SIDES.forEach(side => lines(side).forEach(k => { const d = String(descState[side][k] || '').trim(); if (d) described.push({ side, k, d }); }));
+    if (described.length) h += `<h3>What each budget line covers</h3><p class="note">Anything not covered by a line's description is recorded as Miscellaneous (Unbudgeted).</p><table><thead><tr><th>Line</th><th>Side</th><th>Covers</th></tr></thead><tbody>${described.map(x => `<tr><td>${esc(x.k)}</td><td>${x.side}</td><td>${esc(x.d)}</td></tr>`).join('')}</tbody></table>`;
+    const conf = []; SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); if (st.confirm) conf.push({ side, k, st, p: res[side][k] || 0 }); }));
+    if (conf.length) h += `<h3>For confirmation (District / Annual Conference)</h3><table><thead><tr><th>Line</th><th class="n">${year} proposed</th><th>Notes</th></tr></thead><tbody>${conf.map(x => `<tr><td>${esc(x.k)}</td><td class="n">${peso(x.p)}</td><td>${esc(x.st.note || '')}</td></tr>`).join('')}</tbody></table>`;
+    const decided = d => miscItems.filter(i => (miscState[i.id] || {}).decision === d);
+    const lvl = { likely: 'Likely to recur', possible: 'Possible', once: 'Looks one-time', pt: 'Pass-through' };
+    const miscRows = (arr, withAmt) => arr.map(i => { const st = miscState[i.id] || {}; const a = additions().find(x => x.it.id === i.id);
+      return `<tr><td>${esc(i.label)}</td><td>${i.side}</td>${allYears.slice(-3).map(yi => `<td class="n">${Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–'}</td>`).join('')}<td>${lvl[i.level]}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td><td>${a && a.key ? esc(a.key) : ''}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('');
+    const mh = withAmt => `<thead><tr><th>Item</th><th>Side</th>${allYears.slice(-3).map(yi => `<th class="n">${yi.y}</th>`).join('')}<th>Record suggests</th>${withAmt ? `<th class="n">${year} amount</th><th>Goes to</th>` : ''}<th>Notes</th></tr></thead>`;
+    h += '<h3>Miscellaneous (Unbudgeted) items - will they recur?</h3>';
+    const inc = decided('recur'), watch = decided('watch'), out = decided('once').concat(decided('passthrough')), open = miscItems.filter(i => !(miscState[i.id] || {}).decision);
+    if (inc.length) h += `<h4>Included in the ${year} budget</h4><table>${mh(true)}<tbody>${miscRows(inc, true)}</tbody></table>`;
+    if (watch.length) h += `<h4>Not budgeted yet - to watch</h4><table>${mh(false)}<tbody>${miscRows(watch, false)}</tbody></table>`;
+    if (out.length) h += `<h4>Not budgeted - one-time or pass-through</h4><table>${mh(false)}<tbody>${miscRows(out, false)}</tbody></table>`;
+    if (open.length) h += `<h4>Not yet evaluated</h4><table>${mh(false)}<tbody>${miscRows(open, false)}</tbody></table>`;
+    if (!miscItems.length) h += '<p class="note">No Miscellaneous items found.</p>';
+    h += `<h3>Basis</h3><p class="note">Years: ${years.map(yi => `${yi.y} ${yi.source === 'live' ? '(GraceBooks records)' : '(historical records*)'}${yi.partial && yi.factor > 1 ? ` annualized from ${yi.months} months†` : ''}`).join(', ') || 'none'}. * Historical records are all funds as in the signed statements, pass-through left out. † The current year is not finished, so its amounts were scaled up to a full year. Growth / yr: geo = compound (geometric mean) yearly growth from the first to the last year; avg = arithmetic mean of the yearly % changes. Default inflation ${esc(inflOf({}))}%. Recurrence suggestions come only from each item's own record (years and months it appeared).</p>`;
+    return h;
+  }
+  function printProposal() {
+    if (!isTreasurer()) return;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups for this page to print the proposal.'); return; }
+    w.document.open(); w.document.write(buildReportSnapshotShell(`Draft Budget Proposal ${year} (for review)`, `January - December ${year}`, proposalBody())); w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* user can print from the tab */ } }, 400);
+  }
+  async function archiveProposal() {
+    if (!isTreasurer()) return;
+    if (!confirm(`Save this draft proposal to the Report Archive?\n\nThe Finance Committee, Auditor, Pastor and Chairperson can open it there. It does NOT change the ${year} budget - only Finalize does.`)) return;
+    const ok = await saveDraft(); if (!ok) return;
+    try {
+      await saveReportVersion({ sourcePage: 'budget-proposal', title: `Draft Budget Proposal ${year} (for review)`, periodLabel: `January - December ${year} - draft as of ${new Date().toLocaleDateString('en-PH')}`, bodyHtml: proposalBody() });
+      $('wz-status').textContent = 'Proposal saved to the Report Archive.';
+      alert('✅ Saved to the Report Archive.');
+    } catch (e) { console.error(e); alert('Could not save the proposal to the Report Archive. Please try again.'); }
+  }
+
   // ── events (delegated; no user text inside inline handlers) ──
   function onLineInput(e) {
     const tr = e.target.closest('tr[data-key]'); if (!tr) return;
@@ -3205,6 +3386,8 @@
     if (f === 'method') { st.method = e.target.value; if (st.method === 'manual' && st.amount === null) st.amount = proposed(side, key); }
     else if (f === 'infl') { st.infl = e.target.value === '' ? null : Number(e.target.value); }
     else if (f === 'amount') { st.amount = Math.round(Number(e.target.value) || 0); st.method = 'manual'; }
+    else if (f === 'note') { st.note = String(e.target.value || '').slice(0, 300); markDirty(); return; }
+    else if (f === 'confirm') { st.confirm = e.target.checked; }
     else return;
     markDirty(); renderLines(side);
   }
@@ -3231,10 +3414,22 @@
       if (a === 'close') close();
       else if (a === 'draft') saveDraft();
       else if (a === 'finalize') finalize();
+      else if (a === 'print') printProposal();
+      else if (a === 'usedesc') {
+        const tr = b.closest('tr[data-key]'); const side = tr.dataset.side, key = tr.dataset.key;
+        const cur = String(descState[side][key] || '').trim(); const sug = 'Kasama: ' + descSuggest(side, key).map(x => x.label).join(', ') + '.';
+        descState[side][key] = cur ? cur + ' ' + sug : sug; markDirty(); renderDesc();
+      }
+      else if (a === 'archive') archiveProposal();
       else if (a === 'bulk') {
         const m = $('wz-bulk-method').value; const label = (METHODS.find(x => x.id === m) || {}).label;
-        if (!confirm(`Use "${label}" for every income and expense line? Lines you typed manually will also switch.`)) return;
-        SIDES.forEach(side => lines(side).forEach(k => { stateOf(side, k).method = m; }));
+        const scope = $('wz-bulk-scope').value; const sc = $('wz-bulk-scope');
+        const scopeLabel = sc.options[sc.selectedIndex] ? sc.options[sc.selectedIndex].text : 'All lines';
+        const parts = scope.split('|');
+        const hit = (side, k) => scope === 'all' || (parts[0] === 'side' && parts[1] === side) || (parts[0] === 'group' && parts[1] === side && mainOf(k) === parts.slice(2).join('|'));
+        if (!confirm(`Use "${label}" for: ${scopeLabel}? Lines you typed manually in that group will also switch.`)) return;
+        SIDES.forEach(side => lines(side).forEach(k => { if (hit(side, k)) stateOf(side, k).method = m; }));
+        if (parts[0] !== 'all' && SIDES.includes(parts[1])) activeTab = parts[1];
         markDirty(); renderActive();
       }
     });
@@ -3244,6 +3439,7 @@
       if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
       if (t.closest('#wz-pane-income, #wz-pane-expense')) onLineInput(e);
       else if (t.closest('#wz-pane-misc')) onMiscInput(e);
+      else if (t.dataset.f === 'desc') { const tr = t.closest('tr[data-key]'); descState[tr.dataset.side][tr.dataset.key] = String(t.value || '').slice(0, 500); markDirty(); }
       else if (t.dataset.f === 'map') {
         const tr = t.closest('tr[data-hk]'); savedMap[tr.dataset.side][tr.dataset.hk] = t.value;
         markDirty(); buildYears(); buildMisc(); renderMap();
