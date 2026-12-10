@@ -517,96 +517,94 @@
 
 <div class="wizard-modal-overlay" id="wizardModal">
   <div class="wizard-modal-content">
-    
+
     <div class="wizard-header">
       <h2 id="wizard-modal-title">🪄 Budget Wizard</h2>
-      <button class="wizard-close" onclick="closeBudgetWizard()">✖ Close</button>
+      <button class="wizard-close" type="button" data-wz="close">✖ Close</button>
     </div>
 
     <div class="wizard-toolbar">
       <div>
-        <label>Basis Years:</label>
-        <select id="basisYears" onchange="updateWizardData()">
-          <option value="1">Last 1 Year</option>
-          <option value="2" selected>Last 2 Years</option>
-          <option value="3">Last 3 Years</option>
+        <label for="wz-basis">Basis years:</label>
+        <select id="wz-basis">
+          <option value="1">Last 1 year</option>
+          <option value="2">Last 2 years</option>
+          <option value="3" selected>Last 3 years</option>
+          <option value="5">Last 5 years</option>
+          <option value="8">Last 8 years</option>
         </select>
       </div>
       <div>
-        <label>Inflation Rate (%):</label>
-        <input type="number" id="inflationRate" value="5" onchange="updateWizardData()" style="width: 70px;">
+        <label for="wz-infl">Inflation (%):</label>
+        <input type="number" id="wz-infl" value="5" step="0.1" style="width: 70px;">
       </div>
-      <div style="margin-left: auto; font-size: 12px; color: #666; font-style: italic;">
-        * Changes applied when you click "Finalize"
+      <div id="wz-annualize-wrap" style="display:none;">
+        <label style="font-weight:500;"><input type="checkbox" id="wz-annualize" checked> <span id="wz-annualize-label">Annualize the current year</span></label>
       </div>
+      <div class="wz-bulk">
+        <label for="wz-bulk-method">Method for all lines:</label>
+        <select id="wz-bulk-method"></select>
+        <button type="button" class="smart-btn" data-wz="bulk">Apply to all</button>
+      </div>
+      <div id="wz-status" class="wz-status"></div>
     </div>
 
-    <div class="wizard-body">
+    <div class="wizard-body" id="wz-body">
       <div class="wizard-tabs">
-        <button class="wiz-btn active" id="btn-wiz-inc" onclick="showWizTab('wiz-inc')">💰 Income</button>
-        <button class="wiz-btn" id="btn-wiz-exp" onclick="showWizTab('wiz-exp')">🧾 Expense</button>
-        <button class="wiz-btn" id="btn-wiz-prev" onclick="showWizTab('wiz-prev')" style="background: #27ae60; color:white; margin-left: 20px;">👁️ Preview</button>
+        <button type="button" class="wiz-btn active" data-wz-tab="income">💰 Income</button>
+        <button type="button" class="wiz-btn" data-wz-tab="expense">🧾 Expense</button>
+        <button type="button" class="wiz-btn" data-wz-tab="misc">🔎 Miscellaneous review <span id="wz-misc-count" class="wz-count"></span></button>
+        <button type="button" class="wiz-btn" data-wz-tab="map">🗂️ Historical records</button>
+        <button type="button" class="wiz-btn" data-wz-tab="prev" style="background: #27ae60; color:white;">👁️ Preview</button>
       </div>
-
-      <div id="wiz-inc" style="display:block;">
-        <table class="wiz-table" id="wiz-income-table">
-          <thead>
-            <tr>
-              <th>Account</th>
-              <th id="wiz-inc-y2">Year-2</th>
-              <th id="wiz-inc-y1">Year-1</th>
-              <th>Avg Actual</th>
-              <th colspan="3" style="text-align: center;">Smart Fill</th>
-              <th id="wiz-inc-prop" style="background:#d4e6f1;">Proposed</th>
-            </tr>
-          </thead>
-          <tbody id="income-wizard-body"></tbody>
-        </table>
-      </div>
-
-      <div id="wiz-exp" style="display:none;">
-        <table class="wiz-table" id="wiz-expense-table">
-          <thead>
-            <tr>
-              <th>Account</th>
-              <th id="wiz-exp-y2">Year-2</th>
-              <th id="wiz-exp-y1">Year-1</th>
-              <th>Avg Actual</th>
-              <th colspan="3" style="text-align: center;">Smart Fill</th>
-              <th id="wiz-exp-prop" style="background:#fadbd8;">Proposed</th>
-            </tr>
-          </thead>
-          <tbody id="expense-wizard-body"></tbody>
-        </table>
-      </div>
-
-      <div id="wiz-prev" style="display:none;">
-        <h3 style="color: #1a5276; margin-bottom: 15px;">📋 Review your Proposed Budget</h3>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 20px;">
-          <div class="prev-summary-card">
-            <h3>Total Proposed Income</h3>
-            <h2 id="preview-total-income" style="color: #1e8449;">₱0.00</h2>
-          </div>
-          <div class="prev-summary-card" style="border-top-color: #c0392b;">
-            <h3>Total Proposed Expense</h3>
-            <h2 id="preview-total-expense" style="color: #c0392b;">₱0.00</h2>
-          </div>
-          <div class="prev-summary-card" style="border-top-color: #1a5276;">
-            <h3>Net Position</h3>
-            <h2 id="preview-net" style="color: #1a5276;">₱0.00</h2>
-          </div>
-        </div>
-        <div id="preview-comparison-wrap"></div>
-      </div>
+      <div id="wz-basis-note" class="wz-note"></div>
+      <div id="wz-pane-income" class="wz-pane"></div>
+      <div id="wz-pane-expense" class="wz-pane" style="display:none;"></div>
+      <div id="wz-pane-misc" class="wz-pane" style="display:none;"></div>
+      <div id="wz-pane-map" class="wz-pane" style="display:none;"></div>
+      <div id="wz-pane-prev" class="wz-pane" style="display:none;"></div>
     </div>
 
     <div class="wiz-footer">
-      <button class="wiz-footer-btn wiz-cancel-btn" onclick="closeBudgetWizard()">Cancel</button>
-      <button class="wiz-footer-btn wiz-finalize-btn" onclick="finalizeWizardBudget()">✅ Finalize & Apply</button>
+      <button type="button" class="wiz-footer-btn wiz-cancel-btn" data-wz="close">Cancel</button>
+      <button type="button" class="wiz-footer-btn wz-draft-btn" data-wz="draft">💾 Save draft</button>
+      <button type="button" class="wiz-footer-btn wiz-finalize-btn" data-wz="finalize">✅ Finalize &amp; Apply</button>
     </div>
 
   </div>
 </div>
+<style>
+  .wz-bulk { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .wz-status { margin-left: auto; font-size: 12px; color: #666; font-style: italic; }
+  .wz-note { font-size: 12px; color: #555; background: #fff; border-left: 4px solid #1a5276; padding: 8px 12px; border-radius: 6px; margin-bottom: 14px; line-height: 1.5; }
+  .wz-note.warn { border-left-color: #e67e22; background: #fef5e7; }
+  .wz-count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; background: #e67e22; color: #fff; font-size: 11px; }
+  .wz-count:empty { display: none; }
+  .wz-scroll { overflow-x: auto; margin-bottom: 18px; }
+  .wiz-table.wz-t { margin-bottom: 0; min-width: 760px; }
+  .wiz-table.wz-t th, .wiz-table.wz-t td { padding: 7px 8px; vertical-align: top; }
+  .wiz-table.wz-t th { white-space: nowrap; }
+  .wiz-table.wz-t .n { text-align: right; white-space: nowrap; }
+  .wiz-table.wz-t tr.wz-group td { background: #f4f6f7; font-weight: 700; color: #1a5276; font-size: 12px; }
+  .wiz-table.wz-t tr.wz-total td { background: #eaf2f8; font-weight: 700; }
+  .wz-src { display: block; font-size: 10px; font-weight: 500; color: #7f8c8d; text-transform: none; }
+  .wz-sel { padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; font-family: 'Poppins'; font-size: 12px; max-width: 210px; }
+  .wz-infl { width: 62px; padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; text-align: right; font-family: 'Poppins'; font-size: 12px; }
+  .wz-amt { width: 120px; }
+  .wz-muted { color: #95a5a6; font-size: 11px; }
+  .wz-up { color: #c0392b; font-size: 11px; }
+  .wz-down { color: #1e8449; font-size: 11px; }
+  .wz-badge { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .wz-likely { background: #fadbd8; color: #922b21; }
+  .wz-possible { background: #fef5e7; color: #9c640c; }
+  .wz-once { background: #e8f8f5; color: #117a65; }
+  .wz-pt { background: #eee; color: #555; }
+  .wz-text { width: 100%; min-width: 140px; padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; font-family: 'Poppins'; font-size: 12px; }
+  .wz-why { font-size: 11px; color: #666; margin-top: 3px; line-height: 1.35; }
+  .wz-filter { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; font-size: 12px; }
+  .wz-draft-btn { background: #fff; color: #1a5276; border: 1px solid #1a5276 !important; }
+  @media (max-width: 700px) { .wz-status { margin-left: 0; width: 100%; } }
+</style>
 
 <script>
   const firebaseConfig = {
@@ -2272,214 +2270,7 @@
     document.getElementById('catModal').style.display = 'flex';
   }
 
-  let wizardProposedBudget = { income: {}, expense: {} };
-
-  function openBudgetWizard() {
-    document.getElementById('wizardModal').classList.add('active');
-    updateWizardData();
-  }
-
-  function closeBudgetWizard() {
-    document.getElementById('wizardModal').classList.remove('active');
-    wizardProposedBudget = { income: {}, expense: {} };
-  }
-
-  function showWizTab(tabId) {
-    document.querySelectorAll('[id^="wiz-"]').forEach(el => {
-      if (el.tagName === 'DIV' && (el.id === 'wiz-inc' || el.id === 'wiz-exp' || el.id === 'wiz-prev')) {
-        el.style.display = 'none';
-      }
-    });
-    document.getElementById(tabId).style.display = 'block';
-
-    document.querySelectorAll('.wiz-btn').forEach(btn => btn.classList.remove('active'));
-    document.getElementById('btn-wiz-' + tabId.slice(4)).classList.add('active');
-
-    if (tabId === 'wiz-prev') {
-      updatePreviewTab();
-    }
-  }
-
-  function getHistoricalActual(type, account, yearTarget) {
-    const dataList = type === 'income' ? actualIncome : actualExpense;
-    return dataList.filter(d => {
-        const dYear = new Date(d.date).getFullYear();
-        const cat = d.budgetCategory || d.category || d.type || '';
-        return dYear === yearTarget && cat === account;
-    }).reduce((sum, d) => sum + parseFloat(d.amount || 0), 0);
-  }
-
-  function updateWizardData() {
-    renderWizardIncomeTable();
-    renderWizardExpenseTable();
-  }
-
-  function renderWizardIncomeTable() {
-    const tbody = document.getElementById('income-wizard-body');
-    tbody.innerHTML = '';
-    
-    const y1 = currentYear - 1;
-    const y2 = currentYear - 2;
-    const basis = parseInt(document.getElementById('basisYears').value);
-
-    document.getElementById('wizard-modal-title').innerText = `🪄 Budget Wizard for ${currentYear}`;
-    document.getElementById('wiz-inc-y2').innerText = `${y2} Actual`;
-    document.getElementById('wiz-inc-y1').innerText = `${y1} Actual`;
-    document.getElementById('wiz-inc-prop').innerText = `${currentYear} Proposed`;
-
-    (accountOrder.income || []).forEach(acc => {
-      const actY1 = getHistoricalActual('income', acc, y1);
-      const actY2 = getHistoricalActual('income', acc, y2);
-      
-      let avg = actY1; 
-      if (basis === 2) avg = (actY1 + actY2) / 2;
-      if (basis === 3) avg = (actY1 + actY2 + getHistoricalActual('income', acc, currentYear - 3)) / 3;
-
-      const inflation = parseFloat(document.getElementById('inflationRate').value) || 0;
-      const proposed = Math.round(avg * (1 + inflation / 100));
-
-      if (!wizardProposedBudget.income[acc]) {
-        wizardProposedBudget.income[acc] = proposed;
-      }
-
-      const row = document.createElement('tr');
-      row.innerHTML = `
-        <td><strong>${acc}</strong></td>
-        <td>₱${fmt(actY2)}</td>
-        <td>₱${fmt(actY1)}</td>
-        <td>₱${fmt(avg)}</td>
-        <td><button class="smart-btn" onclick="smartFill('income', '${acc}', 'avg', ${avg})">📊 Avg</button></td>
-        <td><button class="smart-btn" onclick="smartFill('income', '${acc}', 'inf', ${proposed})">📈 +Inf</button></td>
-        <td><button class="smart-btn" onclick="document.getElementById('inc-${acc}').focus()">✏️ Edit</button></td>
-        <td><input type="number" class="wiz-input" id="inc-${acc}" value="${proposed}" onchange="wizardProposedBudget.income['${acc}'] = parseFloat(this.value)"></td>
-      `;
-      tbody.appendChild(row);
-    });
-
-    if ((accountOrder.income || []).length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px; color:#888;">No income accounts set up</td></tr>';
-    }
-  }
-
-  function renderWizardExpenseTable() {
-    const tbody = document.getElementById('expense-wizard-body');
-    tbody.innerHTML = '';
-
-    const y1 = currentYear - 1;
-    const y2 = currentYear - 2;
-    const basis = parseInt(document.getElementById('basisYears').value);
-
-    document.getElementById('wiz-exp-y2').innerText = `${y2} Actual`;
-    document.getElementById('wiz-exp-y1').innerText = `${y1} Actual`;
-    document.getElementById('wiz-exp-prop').innerText = `${currentYear} Proposed`;
-
-    (accountOrder.expense || []).forEach(acc => {
-      const actY1 = getHistoricalActual('expense', acc, y1);
-      const actY2 = getHistoricalActual('expense', acc, y2);
-      
-      let avg = actY1; 
-      if (basis === 2) avg = (actY1 + actY2) / 2;
-      if (basis === 3) avg = (actY1 + actY2 + getHistoricalActual('expense', acc, currentYear - 3)) / 3;
-
-      const inflation = parseFloat(document.getElementById('inflationRate').value) || 0;
-      const proposed = Math.round(avg * (1 + inflation / 100));
-
-      if (!wizardProposedBudget.expense[acc]) {
-        wizardProposedBudget.expense[acc] = proposed;
-      }
-
-      const row = document.createElement('tr');
-      row.innerHTML = `
-        <td><strong>${acc}</strong></td>
-        <td>₱${fmt(actY2)}</td>
-        <td>₱${fmt(actY1)}</td>
-        <td>₱${fmt(avg)}</td>
-        <td><button class="smart-btn" onclick="smartFill('expense', '${acc}', 'avg', ${avg})">📊 Avg</button></td>
-        <td><button class="smart-btn" onclick="smartFill('expense', '${acc}', 'inf', ${proposed})">📈 +Inf</button></td>
-        <td><button class="smart-btn" onclick="document.getElementById('exp-${acc}').focus()">✏️ Edit</button></td>
-        <td><input type="number" class="wiz-input" id="exp-${acc}" value="${proposed}" onchange="wizardProposedBudget.expense['${acc}'] = parseFloat(this.value)"></td>
-      `;
-      tbody.appendChild(row);
-    });
-
-    if ((accountOrder.expense || []).length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px; color:#888;">No expense accounts set up</td></tr>';
-    }
-  }
-
-  function smartFill(type, account, method, value) {
-    const inputId = type === 'income' ? `inc-${account}` : `exp-${account}`;
-    const input = document.getElementById(inputId);
-    if (input) {
-      input.value = Math.round(value);
-      wizardProposedBudget[type][account] = Math.round(value);
-    }
-  }
-
-  function updatePreviewTab() {
-    const totalInc = Object.values(wizardProposedBudget.income || {}).reduce((s, v) => s + v, 0);
-    const totalExp = Object.values(wizardProposedBudget.expense || {}).reduce((s, v) => s + v, 0);
-    const net = totalInc - totalExp;
-
-    document.getElementById('preview-total-income').textContent = '₱' + fmt(totalInc);
-    document.getElementById('preview-total-expense').textContent = '₱' + fmt(totalExp);
-    document.getElementById('preview-net').textContent = '₱' + fmt(Math.abs(net));
-    document.getElementById('preview-net').style.color = net >= 0 ? '#1e8449' : '#c0392b';
-
-    renderPreviewComparison();
-  }
-
-  function renderPreviewComparison() {
-    const basis = parseInt(document.getElementById('basisYears').value);
-    const years = [];
-    for (let i = basis; i >= 1; i--) years.push(currentYear - i);
-
-    const buildSection = (type, title, color) => {
-      const accounts = accountOrder[type] || [];
-      if (!accounts.length) return '';
-      const rows = accounts.map(acc => {
-        const yearCells = years.map(y => `<td>₱${fmt(getHistoricalActual(type, acc, y))}</td>`).join('');
-        const proposed = (wizardProposedBudget[type] || {})[acc] || 0;
-        return `<tr><td><strong>${acc}</strong></td>${yearCells}<td style="background:#f4f6f7;">₱${fmt(proposed)}</td></tr>`;
-      }).join('');
-      const yearHeaders = years.map(y => `<th>${y} Actual</th>`).join('');
-      return `
-        <h3 style="color:${color}; margin: 18px 0 10px;">${title}</h3>
-        <div class="table-scroll-wrapper">
-          <table class="wiz-table">
-            <thead><tr><th>Account</th>${yearHeaders}<th style="background:#eee;">${currentYear} Proposed</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>`;
-    };
-
-    document.getElementById('preview-comparison-wrap').innerHTML =
-      buildSection('income', '💰 Income — Proposed vs. Historical Actuals', '#1e8449') +
-      buildSection('expense', '🧾 Expense — Proposed vs. Historical Actuals', '#c0392b');
-  }
-
-  function finalizeWizardBudget() {
-    budgets.income = { ...budgets.income, ...wizardProposedBudget.income };
-    budgets.expense = { ...budgets.expense, ...wizardProposedBudget.expense };
-    
-    Object.keys(wizardProposedBudget.income).forEach(acc => {
-      if (!accountOrder.income.includes(acc)) {
-        accountOrder.income.push(acc);
-      }
-    });
-    Object.keys(wizardProposedBudget.expense).forEach(acc => {
-      if (!accountOrder.expense.includes(acc)) {
-        accountOrder.expense.push(acc);
-      }
-    });
-
-    db.collection("budgets").doc(currentYear.toString()).set(budgets);
-    db.collection("settings").doc("accountStructure").set(accountOrder);
-
-    closeBudgetWizard();
-    renderAll();
-    alert(`✅ ${currentYear} Budget finalized and applied!`);
-  }
+  // Budget Wizard: see the self-contained block at the end of the page (window.openBudgetWizard).
 
   init();
 </script>
@@ -2750,8 +2541,10 @@
     const lines = { income: {}, expense: {} };
     const add = (side, label, d) => {
       const key = side + '|' + normalizeGroupKey(label);
-      const x = lines[side][key] || (lines[side][key] = { side, key: normalizeGroupKey(label), label, amount: 0, entries: 0 });
+      const x = lines[side][key] || (lines[side][key] = { side, key: normalizeGroupKey(label), label, amount: 0, entries: 0, months: [] });
       x.amount += parseFloat(d.amount || 0); x.entries++;
+      const mo = parseInt(String(d.date).slice(5, 7), 10);              // months it appeared in (Budget Wizard's recurrence check)
+      if (mo >= 1 && mo <= 12 && !x.months.includes(mo)) x.months.push(mo);
     };
     incomeData.map(dflt).filter(inYear).filter(isGeneralFundIncome).forEach(d => {
       if (classifyIncome(d, S).main !== MISC_MAIN) return;
@@ -2767,7 +2560,13 @@
     return { income: Object.values(lines.income).sort((a, b) => b.amount - a.amount), expense: Object.values(lines.expense).sort((a, b) => b.amount - a.amount) };
   }
 
-  async function load() {
+  // One shared load: the Setup tab and the Budget Wizard's Miscellaneous review both wait on it.
+  let loadPromise = null;
+  function load() {
+    if (!loadPromise) loadPromise = doLoad().then(() => { if (!loaded) loadPromise = null; });
+    return loadPromise;
+  }
+  async function doLoad() {
     if (loaded || loading) return; loading = true;
     $('pt-body').innerHTML = '<div class="pt-note">Loading…</div>';
     const [income, expenses, beginning, structure, liq, members, pt] = await Promise.all([
@@ -2831,6 +2630,13 @@
     } catch (err) { console.error(err); alert('Could not update the pass-through list. Please try again.'); }
   }
 
+  // Read-only hook for the Budget Wizard (Treasurer only): the same Miscellaneous (Unbudgeted) lines, per year.
+  window.GraceBooksMiscLines = {
+    ready: () => (isTreasurer() ? load().then(() => loaded) : Promise.resolve(false)),
+    compute: year => (loaded ? compute(year) : { income: [], expense: [] }),
+    isTagged: (side, key) => (loaded ? isTagged(side, normalizeGroupKey(key)) : false)
+  };
+
   function boot() {
     if (!isTreasurer()) return;                       // other roles never see the card and never trigger its reads
     $('pt-card').style.display = '';
@@ -2840,6 +2646,611 @@
     $('pt-card').addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[data-pt]'); if (b) change(b.dataset.pt, b.dataset.side, b.dataset.key, b.dataset.label); });
   }
   window.graceBooksAuthReady.then(boot);
+})();
+</script>
+<script>
+// ═══ Budget Wizard (Setup Budget > 🪄 Budget Wizard, Treasurer only) ═══════════════════════════════════════════════
+// Proposes the selected year's budget line by line from past actuals:
+//  - each year's figures come from the LIVE records (income / expenses, as this page reads them) or, for years the system
+//    did not record yet, from the imported historical records (historicalAnnual.byCategory, pass-through already left out).
+//    A year is never a mix: whichever source covers more months of that year wins (live on a tie).
+//  - every line has its own method (average, last year, trend, current budget, highest, manual) and its own inflation %;
+//    the toolbar only sets the defaults and can apply one method to all lines.
+//  - historical categories are matched to budget lines automatically; the Treasurer can correct the matching
+//    (settings/budgetWizardHistoryMap) and anything not matched to a line is reviewed under Miscellaneous.
+//  - Miscellaneous (Unbudgeted) items (live lines from the Pass-through block's print-report basis + unmatched historical
+//    categories) get a recurrence suggestion; the Treasurer decides per item whether it goes into next year's budget.
+// The draft (methods, overrides, decisions) is kept in settings/budgetWizard-<year>; only Finalize writes budgets/<year>.
+// Historical data is only READ here - nothing is ever written to historicalMonthly / historicalAnnual.
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const peso = n => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  const isTreasurer = () => typeof activeUserProfile !== 'undefined' && activeUserProfile && activeUserProfile.role === 'Treasurer';
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const lastSeg = s => { const p = String(s || '').split(' - '); return p[p.length - 1]; };
+  const mainOf = k => String(k || '').split(' - ')[0].trim();
+  const groupKey = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();   // = normalizeGroupKey() of print-report
+  const fieldKey = k => String(k || '').replace(/[.\/\[\]*~`]/g, '-').trim() || '-';  // = historical-import.html
+  const SIDES = ['income', 'expense'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  const METHODS = [
+    { id: 'avg_inf', label: 'Average + inflation' },
+    { id: 'avg', label: 'Average (no inflation)' },
+    { id: 'last_inf', label: 'Last year + inflation' },
+    { id: 'last', label: 'Last year (as is)' },
+    { id: 'trend', label: 'Trend (straight line)' },
+    { id: 'budget_inf', label: 'Current budget + inflation' },
+    { id: 'max', label: 'Highest year' },
+    { id: 'manual', label: 'Manual (type amount)' }
+  ];
+  const INFL_METHODS = new Set(['avg_inf', 'last_inf', 'budget_inf']);
+  const DECISIONS = [
+    { id: '', label: '— Not yet evaluated —' },
+    { id: 'recur', label: 'Include - mauulit next year' },
+    { id: 'watch', label: 'Not yet - babantayan muna' },
+    { id: 'once', label: 'Exclude - isang beses lang' },
+    { id: 'passthrough', label: 'Exclude - pass-through (in and out)' }
+  ];
+
+  // ── state ──
+  let year = 0, prevYear = 0;
+  let hist = {};                     // { [year]: historicalAnnual doc }
+  let histOk = true;
+  let prevBudget = { income: {}, expense: {} };
+  let savedMap = { income: {}, expense: {} };   // histKey -> budget key | '__misc' | '__ignore'
+  let lineState = { income: {}, expense: {} };  // key -> { method, infl (null = toolbar), amount (manual only) }
+  let miscState = {};                // itemId -> { decision, amount (null = suggested), target, note }
+  let miscItems = [];
+  let years = [];                    // basis years, oldest first: [{ y, source, months, factor }]
+  let allYears = [];                 // every covered year before the target, oldest first
+  let liveByYear = { income: {}, expense: {} };  // side -> year -> key -> amount
+  let histByYear = { income: {}, expense: {} };  // side -> year -> key -> amount (mapped)
+  let histCats = { income: {}, expense: {} };    // side -> histKey -> { total, byYear }
+  let miscLiveReady = false;
+  let activeTab = 'income';
+  let dirty = false;
+  let draftMeta = null;
+
+  const settings = () => ({
+    basis: parseInt($('wz-basis').value, 10) || 3,
+    infl: parseFloat($('wz-infl').value),
+    annualize: $('wz-annualize').checked
+  });
+  const inflOf = st => (st && st.infl !== null && st.infl !== undefined && st.infl !== '' && Number.isFinite(Number(st.infl))) ? Number(st.infl) : (Number.isFinite(settings().infl) ? settings().infl : 0);
+  const lines = side => (accountOrder[side] || []).slice();
+
+  // ── live actuals (same pools as this page: Building Fund and transfers already left out) ──
+  function liveKeyMatcher(side) {
+    const keys = [...new Set(lines(side).concat(Object.keys(budgets[side] || {})))];
+    const lower = {}; keys.forEach(k => { lower[k.toLowerCase().trim()] = lower[k.toLowerCase().trim()] || k; });
+    const ok = new Set(lines(side));
+    return raw => {
+      if (!raw) return null;
+      const t = String(raw).trim(); const l = t.toLowerCase();
+      let k = keys.includes(t) ? t : lower[l];
+      if (!k && side === 'income' && l.length > 2) k = keys.find(x => x.toLowerCase().includes(l));   // as the Budget vs Actual table does
+      return k && ok.has(k) ? k : null;
+    };
+  }
+  function buildLive() {
+    liveByYear = { income: {}, expense: {} };
+    const liveMonths = {};
+    SIDES.forEach(side => {
+      const match = liveKeyMatcher(side);
+      const pool = side === 'income' ? actualIncome.filter(d => !isBuildingFund(d) && !isTransfer(d)) : actualExpense.filter(d => !isTransfer(d));
+      pool.forEach(d => {
+        const ds = String(d.date || '2026-01-01');
+        const y = parseInt(ds.slice(0, 4), 10), m = parseInt(ds.slice(5, 7), 10);
+        if (!y) return;
+        (liveMonths[y] || (liveMonths[y] = new Set())).add(m);
+        const k = match(side === 'income' ? (d.budgetCategory || d.type) : (d.budgetCategory || d.category));
+        if (!k) return;
+        const yy = liveByYear[side][y] || (liveByYear[side][y] = {});
+        yy[k] = (yy[k] || 0) + (parseFloat(d.amount) || 0);
+      });
+    });
+    return liveMonths;
+  }
+
+  // ── historical categories -> budget lines ──
+  function autoMatch(side, histKey) {
+    const ls = lines(side);
+    const n = norm(histKey);
+    let hit = ls.find(k => norm(k) === n);
+    if (hit) return hit;
+    const tail = norm(lastSeg(histKey));
+    let c = ls.filter(k => norm(lastSeg(k)) === tail);
+    if (c.length === 1) return c[0];
+    c = ls.filter(k => norm(lastSeg(k)) === n);
+    if (c.length === 1) return c[0];
+    return '__misc';
+  }
+  const mapOf = (side, histKey) => {
+    const v = savedMap[side][histKey];
+    if (v === '__misc' || v === '__ignore') return v;
+    if (v && lines(side).includes(v)) return v;
+    return autoMatch(side, histKey);
+  };
+  function buildHist() {
+    histByYear = { income: {}, expense: {} }; histCats = { income: {}, expense: {} };
+    Object.values(hist).forEach(doc => {
+      const y = Number(doc.year); const bc = doc.byCategory || {};
+      SIDES.forEach(side => Object.entries(bc[side] || {}).forEach(([hk, amt]) => {
+        const a = Number(amt) || 0;
+        const c = histCats[side][hk] || (histCats[side][hk] = { total: 0, byYear: {} });
+        c.total += a; c.byYear[y] = (c.byYear[y] || 0) + a;
+        const t = mapOf(side, hk);
+        if (t === '__misc' || t === '__ignore') return;
+        const yy = histByYear[side][y] || (histByYear[side][y] = {});
+        yy[t] = (yy[t] || 0) + a;
+      }));
+    });
+  }
+
+  // ── which years, from which source ──
+  function buildYears() {
+    const liveMonths = buildLive();
+    buildHist();
+    const now = new Date(); const realYear = now.getFullYear();
+    const cand = new Set(Object.keys(liveMonths).map(Number).concat(Object.keys(hist).map(Number)));
+    const out = [];
+    [...cand].filter(y => y < year && y <= realYear).sort((a, b) => a - b).forEach(y => {
+      const lm = liveMonths[y] ? liveMonths[y].size : 0;
+      const h = hist[y]; const hm = h ? (Number(h.monthsCovered) || 12) : 0;
+      let source = null;
+      if (lm && lm >= hm) source = 'live'; else if (h) source = 'hist'; else if (lm) source = 'live';
+      if (!source) return;
+      let factor = 1, months = source === 'live' ? lm : hm, partial = months < 12;
+      if (source === 'live' && y === realYear) {
+        const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
+        const frac = Math.min(1, Math.max(1 / 365, (now - start) / (end - start)));
+        partial = frac < 0.999;
+        if (settings().annualize && partial) factor = 1 / frac;
+        months = Math.round(frac * 120) / 10;
+      }
+      out.push({ y, source, months, factor, partial, isCurrent: y === realYear && source === 'live' });
+    });
+    allYears = out;
+    years = out.slice(-settings().basis);
+    const cur = out.find(x => x.isCurrent && x.partial);
+    $('wz-annualize-wrap').style.display = cur ? '' : 'none';
+    if (cur) $('wz-annualize-label').textContent = `Annualize ${cur.y} (only ${cur.months} of 12 months recorded so far)`;
+  }
+  const amtFor = (side, key, yi) => yi.source === 'live'
+    ? ((liveByYear[side][yi.y] || {})[key] || 0) * yi.factor
+    : ((histByYear[side][yi.y] || {})[key] || 0);
+
+  // ── per-line calculation ──
+  function calc(side, key) {
+    const vals = years.map(yi => amtFor(side, key, yi));
+    const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+    const last = vals.length ? vals[vals.length - 1] : 0;
+    const max = vals.length ? Math.max(...vals) : 0;
+    let trend = avg;
+    if (vals.length >= 2) {
+      const xs = years.map(yi => yi.y); const mx = xs.reduce((s, v) => s + v, 0) / xs.length;
+      let num = 0, den = 0; xs.forEach((x, i) => { num += (x - mx) * (vals[i] - avg); den += (x - mx) * (x - mx); });
+      const slope = den ? num / den : 0;
+      trend = Math.max(0, avg + slope * (year - mx));
+    }
+    const cur = Number((prevBudget[side] || {})[key]) || 0;
+    return { vals, avg, last, max, trend, cur, hasData: vals.some(v => v) };
+  }
+  function defaultMethod(side, key) {
+    const c = calc(side, key);
+    return (!c.hasData && c.cur > 0) ? 'budget_inf' : 'avg_inf';
+  }
+  function stateOf(side, key) {
+    return lineState[side][key] || (lineState[side][key] = { method: defaultMethod(side, key), infl: null, amount: null });
+  }
+  function proposed(side, key) {
+    const st = stateOf(side, key); const c = calc(side, key); const f = 1 + inflOf(st) / 100;
+    switch (st.method) {
+      case 'avg': return Math.round(c.avg);
+      case 'last': return Math.round(c.last);
+      case 'last_inf': return Math.round(c.last * f);
+      case 'trend': return Math.round(c.trend);
+      case 'budget_inf': return Math.round(c.cur * f);
+      case 'max': return Math.round(c.max);
+      case 'manual': return Math.round(Number(st.amount) || 0);
+      default: return Math.round(c.avg * f);
+    }
+  }
+  const yearHead = yi => `${yi.y}<span class="wz-src">${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.partial ? (yi.factor > 1 ? ' · annualized' : ` · ${yi.months} mo`) : ''}</span>`;
+  const deltaHtml = (p, base) => {
+    if (!base) return p ? '<span class="wz-muted">new</span>' : '';
+    const d = (p - base) / base * 100; if (Math.abs(d) < 0.05) return '<span class="wz-muted">0%</span>';
+    return `<span class="${d > 0 ? 'wz-up' : 'wz-down'}">${d > 0 ? '+' : ''}${d.toFixed(1)}%</span>`;
+  };
+
+  function renderLines(side) {
+    const pane = $('wz-pane-' + side);
+    const ls = lines(side);
+    if (!ls.length) { pane.innerHTML = `<div class="wz-note warn">No ${side} accounts set up yet. Add them in Setup Budget first.</div>`; return; }
+    const last = years[years.length - 1];
+    let html = `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th>${years.map(yi => `<th class="n">${yearHead(yi)}</th>`).join('')}
+      <th class="n">Average</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${last ? last.y : 'last yr'}</th></tr></thead><tbody>`;
+    let curMain = null; const tot = { vals: years.map(() => 0), avg: 0, cur: 0, prop: 0 };
+    ls.forEach(key => {
+      const m = mainOf(key);
+      if (m !== curMain && key.includes(' - ')) { curMain = m; html += `<tr class="wz-group"><td colspan="${years.length + 7}">${esc(m)}</td></tr>`; }
+      else if (!key.includes(' - ')) curMain = null;
+      const c = calc(side, key); const st = stateOf(side, key); const p = proposed(side, key);
+      c.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += c.avg; tot.cur += c.cur; tot.prop += p;
+      const label = key.includes(' - ') ? key.slice(m.length + 3) : key;
+      const useInfl = INFL_METHODS.has(st.method);
+      html += `<tr data-side="${side}" data-key="${esc(key)}"><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '<span class="wz-muted">–</span>'}</td>`).join('')}
+        <td class="n">${peso(c.avg)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
+        <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
+        <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
+        <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}"></td>
+        <td class="n">${deltaHtml(p, last ? c.vals[c.vals.length - 1] : 0)}</td></tr>`;
+    });
+    html += `<tr class="wz-total"><td>Total ${side}</td>${tot.vals.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td class="n">${peso(tot.avg)}</td><td class="n">${peso(tot.cur)}</td><td></td><td></td><td class="n">${peso(tot.prop)}</td><td class="n">${deltaHtml(tot.prop, tot.vals.length ? tot.vals[tot.vals.length - 1] : 0)}</td></tr>`;
+    html += '</tbody></table></div>';
+    const unmatchedLive = unmatchedLiveNote(side);
+    pane.innerHTML = html + unmatchedLive;
+  }
+  function unmatchedLiveNote(side) {
+    const misc = miscItems.filter(i => i.side === side);
+    if (!misc.length) return '';
+    return `<div class="wz-note">${misc.length} ${side} item(s) were not part of any budget line (Miscellaneous / unmatched historical categories). They are not in the totals above - evaluate them in <strong>Miscellaneous review</strong>.</div>`;
+  }
+
+  // ── Miscellaneous review ──
+  function buildMisc() {
+    const byId = {};
+    const add = (side, label, y, amount, extra) => {
+      const id = side + '|' + groupKey(label);
+      const it = byId[id] || (byId[id] = { id, side, label, byYear: {}, sources: new Set(), months: {}, entries: {}, histKeys: [] });
+      it.byYear[y] = (it.byYear[y] || 0) + amount;
+      if (extra) {
+        it.sources.add(extra.src);
+        if (extra.months) it.months[y] = [...new Set((it.months[y] || []).concat(extra.months))].sort((a, b) => a - b);
+        if (extra.entries) it.entries[y] = (it.entries[y] || 0) + extra.entries;
+        if (extra.histKey && !it.histKeys.includes(extra.histKey)) it.histKeys.push(extra.histKey);
+      }
+    };
+    const covered = allYears;
+    if (miscLiveReady && window.GraceBooksMiscLines) {
+      covered.filter(yi => yi.source === 'live').forEach(yi => {
+        const r = window.GraceBooksMiscLines.compute(yi.y);
+        SIDES.forEach(side => (r[side] || []).forEach(l => add(side, l.label, yi.y, l.amount, { src: 'live', months: l.months || [], entries: l.entries })));
+      });
+    }
+    covered.filter(yi => yi.source === 'hist').forEach(yi => {
+      const bc = (hist[yi.y] && hist[yi.y].byCategory) || {};
+      SIDES.forEach(side => Object.entries(bc[side] || {}).forEach(([hk, amt]) => {
+        if (mapOf(side, hk) !== '__misc') return;
+        add(side, lastSeg(hk).trim() || hk, yi.y, Number(amt) || 0, { src: 'hist', histKey: hk });
+      }));
+    });
+    miscItems = Object.values(byId).map(it => {
+      it.tagged = !!(window.GraceBooksMiscLines && window.GraceBooksMiscLines.isTagged(it.side, it.label));
+      Object.assign(it, evaluate(it));
+      return it;
+    }).sort((a, b) => (b.rank - a.rank) || (b.lastAmt - a.lastAmt));
+    const open = miscItems.filter(i => !(miscState[i.id] && miscState[i.id].decision)).length;
+    $('wz-misc-count').textContent = open ? String(open) : '';
+  }
+  // Recurrence suggestion - plain rules on the item's own history, nothing outside it:
+  //  likely   = appeared last year AND (in at least 2 of the last 3 recorded years, or in 3+ different months last year)
+  //  possible = appeared last year only, or in 2+ of the recorded years
+  //  once     = appeared in one earlier year only (not last year)
+  function evaluate(it) {
+    const ys = allYears.map(yi => yi.y);
+    const lastY = ys[ys.length - 1];
+    const last3 = ys.slice(-3);
+    const present = ys.filter(y => Math.abs(it.byYear[y] || 0) >= 0.005);
+    const in3 = last3.filter(y => present.includes(y)).length;
+    const lastMonths = (it.months[lastY] || []).length;
+    const inLast = present.includes(lastY);
+    let level, why;
+    if (it.tagged) { level = 'pt'; why = 'Tagged as pass-through (collected only to be remitted) - usually not budgeted.'; }
+    else if (inLast && (in3 >= 2 || lastMonths >= 3)) { level = 'likely'; why = `Lumabas noong ${lastY}${lastMonths ? ` (${lastMonths} buwan)` : ''} at sa ${present.length} sa ${ys.length} taon na may record.`; }
+    else if (inLast || present.length >= 2) { level = 'possible'; why = inLast ? `Lumabas noong ${lastY} lang${lastMonths ? ` (${(it.months[lastY] || []).map(m => MONTHS[m - 1]).join(', ')})` : ''}.` : `Lumabas sa ${present.length} taon (${present.join(', ')}), pero hindi noong ${lastY}.`; }
+    else { level = 'once'; why = present.length ? `Isang beses lang lumabas (${present[0]}).` : 'Walang halaga sa mga taon na may record.'; }
+    const recent = last3.map(y => it.byYear[y] || 0).filter(v => Math.abs(v) >= 0.005);
+    const base = recent.length ? recent.reduce((s, v) => s + v, 0) / recent.length : 0;
+    const rank = { likely: 4, possible: 3, once: 2, pt: 1 }[level];
+    return { level, why, suggested: Math.round(Math.max(0, base) * (1 + inflOf({}) / 100)), rank, lastAmt: Math.abs(it.byYear[lastY] || 0), present };
+  }
+  const levelBadge = l => ({ likely: '<span class="wz-badge wz-likely">Malamang maulit</span>', possible: '<span class="wz-badge wz-possible">Posibleng maulit</span>', once: '<span class="wz-badge wz-once">Mukhang isang beses lang</span>', pt: '<span class="wz-badge wz-pt">Pass-through</span>' }[l]);
+  function targetOptions(side, sel) {
+    const ls = lines(side);
+    const mains = [...new Set(ls.filter(k => k.includes(' - ')).map(mainOf))];
+    return `<option value="">— Saan ilalagay? —</option><optgroup label="New line under">${mains.map(m => `<option value="new:${esc(m)}"${sel === 'new:' + m ? ' selected' : ''}>${esc(m)} - (new line)</option>`).join('')}<option value="new:"${sel === 'new:' ? ' selected' : ''}>(new line on its own)</option></optgroup>
+      <optgroup label="Add to an existing line">${ls.map(k => `<option value="add:${esc(k)}"${sel === 'add:' + k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</optgroup>`;
+  }
+  function renderMisc() {
+    const pane = $('wz-pane-misc');
+    const ys = allYears.slice(-Math.max(3, Math.min(5, settings().basis)));
+    let html = `<div class="wz-note">Mga Miscellaneous (Unbudgeted) items mula sa GraceBooks records at mga historical category na hindi tugma sa kahit anong budget line. Bawat item ay may <strong>mungkahi</strong> base lang sa sarili nitong record (ilang taon at ilang buwan lumabas) - ikaw pa rin ang magpapasya. <strong>Include</strong> = ilalagay sa ${year} budget (bagong linya o idadagdag sa existing). Hindi isinasama sa proposal ang hindi pa na-evaluate. Ang "pass-through" decision ay hindi nagta-tag - ang pag-tag ay nasa Pass-through items card sa ilalim ng Setup Budget.${miscLiveReady ? '' : '<br><strong>Note:</strong> GraceBooks Miscellaneous lines could not be loaded; only historical categories are listed.'}</div>`;
+    const filter = pane.dataset.filter || 'all';
+    html += `<div class="wz-filter">Show: ${[['all', 'All'], ['open', 'Not yet evaluated'], ['likely', 'Malamang maulit'], ['possible', 'Posibleng maulit'], ['once', 'Isang beses lang']].map(([v, l]) => `<label><input type="radio" name="wz-mf" value="${v}"${filter === v ? ' checked' : ''}> ${l}</label>`).join('')}</div>`;
+    SIDES.forEach(side => {
+      let items = miscItems.filter(i => i.side === side);
+      if (filter === 'open') items = items.filter(i => !(miscState[i.id] && miscState[i.id].decision));
+      else if (filter !== 'all') items = items.filter(i => i.level === filter);
+      html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Unbudgeted income' : '🧾 Unbudgeted spending'}</h4>`;
+      if (!items.length) { html += '<div class="wz-note">Nothing to review here.</div>'; return; }
+      html += `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Item</th>${ys.map(yi => `<th class="n">${yearHead({ ...yi, factor: 1 })}</th>`).join('')}<th>Suggestion</th><th>Decision</th><th class="n">${year} amount</th><th>Saan ilalagay</th><th>Notes</th></tr></thead><tbody>`;
+      items.forEach(it => {
+        const st = miscState[it.id] || {};
+        const dec = st.decision || '';
+        const amt = st.amount === null || st.amount === undefined || st.amount === '' ? it.suggested : Math.round(Number(st.amount) || 0);
+        html += `<tr data-mid="${esc(it.id)}"><td><strong>${esc(it.label)}</strong><div class="wz-muted">${[...it.sources].map(s => s === 'live' ? 'GraceBooks' : 'historical').join(' + ')}${it.histKeys.filter(k => groupKey(k) !== groupKey(it.label)).length ? ' · from ' + it.histKeys.filter(k => groupKey(k) !== groupKey(it.label)).map(esc).join(', ') : ''}</div></td>
+          ${ys.map(yi => { const v = it.byYear[yi.y] || 0; const mo = (it.months[yi.y] || []).map(m => MONTHS[m - 1]).join(', '); return `<td class="n">${Math.abs(v) >= 0.005 ? peso(v) + (mo ? `<div class="wz-muted">${esc(mo)}</div>` : '') : '<span class="wz-muted">–</span>'}</td>`; }).join('')}
+          <td>${levelBadge(it.level)}<div class="wz-why">${esc(it.why)}</div></td>
+          <td><select class="wz-sel" data-m="decision">${DECISIONS.map(d => `<option value="${d.id}"${d.id === dec ? ' selected' : ''}>${d.label}</option>`).join('')}</select></td>
+          <td class="n">${dec === 'recur' ? `<input type="number" class="wiz-input wz-amt" data-m="amount" value="${amt}">` : `<span class="wz-muted">${peso(it.suggested)} suggested</span>`}</td>
+          <td>${dec === 'recur' ? `<select class="wz-sel" data-m="target">${targetOptions(side, st.target || '')}</select>${st.target ? '' : '<div class="wz-up">Pumili kung saan ilalagay</div>'}` : '<span class="wz-muted">–</span>'}</td>
+          <td><input type="text" class="wz-text" data-m="note" maxlength="300" value="${esc(st.note || '')}" placeholder="Dahilan (optional)"></td></tr>`;
+      });
+      html += '</tbody></table></div>';
+    });
+    pane.innerHTML = html;
+  }
+
+  // ── historical mapping ──
+  function renderMap() {
+    const pane = $('wz-pane-map');
+    const hy = Object.keys(hist).map(Number).sort((a, b) => a - b);
+    if (!histOk) { pane.innerHTML = '<div class="wz-note warn">Could not read the historical records. Please reload and try again.</div>'; return; }
+    if (!hy.length) { pane.innerHTML = '<div class="wz-note warn">Historical records not imported yet - use the <strong>Historical Data</strong> page (Treasurer menu) to import 2018-2025. Until then the wizard uses GraceBooks records only.</div>'; return; }
+    const used = new Set(allYears.filter(y => y.source === 'hist').map(y => y.y));
+    let html = `<div class="wz-note">Imported historical years: <strong>${hy.join(', ')}</strong> (all funds as in the old statements, pass-through already left out). Years used by the wizard as historical: <strong>${[...used].join(', ') || 'none'}</strong> - a year that GraceBooks itself recorded uses GraceBooks instead, never a mix. Each historical category is matched to a budget line automatically by name; change a match below if it is wrong. <strong>Miscellaneous review</strong> = not a regular line, evaluate it there; <strong>Ignore</strong> = leave it out of the proposal. Matches are saved with <strong>Save draft</strong> / <strong>Finalize</strong>.</div>`;
+    SIDES.forEach(side => {
+      const cats = Object.entries(histCats[side]).sort((a, b) => b[1].total - a[1].total);
+      html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Income categories' : '🧾 Expense categories'}</h4>`;
+      if (!cats.length) { html += '<div class="wz-note">None.</div>'; return; }
+      html += `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Historical category</th>${hy.map(y => `<th class="n">${y}</th>`).join('')}<th>Matched to</th></tr></thead><tbody>`;
+      cats.forEach(([hk, c]) => {
+        const cur = mapOf(side, hk); const isAuto = !savedMap[side][hk];
+        html += `<tr data-side="${side}" data-hk="${esc(hk)}"><td>${esc(hk)}</td>${hy.map(y => `<td class="n">${c.byYear[y] ? peso(c.byYear[y]) : '<span class="wz-muted">–</span>'}</td>`).join('')}
+          <td><select class="wz-sel" data-f="map" style="max-width:260px;"><option value="__misc"${cur === '__misc' ? ' selected' : ''}>Miscellaneous review</option><option value="__ignore"${cur === '__ignore' ? ' selected' : ''}>Ignore</option>${lines(side).map(k => `<option value="${esc(k)}"${cur === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>${isAuto ? ' <span class="wz-muted">auto</span>' : ''}</td></tr>`;
+      });
+      html += '</tbody></table></div>';
+    });
+    pane.innerHTML = html;
+  }
+
+  // ── preview ──
+  function additions() {
+    const out = [];
+    miscItems.forEach(it => {
+      const st = miscState[it.id]; if (!st || st.decision !== 'recur') return;
+      const amt = st.amount === null || st.amount === undefined || st.amount === '' ? it.suggested : Math.round(Number(st.amount) || 0);
+      const t = st.target || '';
+      let key = null, mode = null;
+      if (t.startsWith('add:')) { key = t.slice(4); mode = 'add'; }
+      else if (t.startsWith('new:')) { const m = t.slice(4); key = m ? `${m} - ${it.label}` : it.label; mode = lines(it.side).includes(key) ? 'add' : 'new'; }
+      out.push({ it, amt, key, mode });
+    });
+    return out;
+  }
+  function buildProposal() {
+    const res = { income: {}, expense: {} }, newKeys = { income: [], expense: [] }, problems = [];
+    SIDES.forEach(side => lines(side).forEach(k => { res[side][k] = proposed(side, k); }));
+    additions().forEach(a => {
+      if (!a.key) { problems.push(`"${a.it.label}" (${a.it.side}) - pumili kung saan ilalagay.`); return; }
+      if (a.mode === 'new' && !newKeys[a.it.side].includes(a.key)) newKeys[a.it.side].push(a.key);
+      res[a.it.side][a.key] = (res[a.it.side][a.key] || 0) + a.amt;
+    });
+    return { res, newKeys, problems };
+  }
+  function renderPreview() {
+    const { res, newKeys, problems } = buildProposal();
+    const sum = o => Object.values(o).reduce((s, v) => s + (Number(v) || 0), 0);
+    const ti = sum(res.income), te = sum(res.expense), net = ti - te;
+    const last = years[years.length - 1];
+    const lastTot = side => last ? lines(side).reduce((s, k) => s + amtFor(side, k, last), 0) : 0;
+    const curTot = side => sum(prevBudget[side] || {});
+    const open = miscItems.filter(i => !(miscState[i.id] && miscState[i.id].decision)).length;
+    let html = `<h3 style="color: #1a5276; margin-bottom: 15px;">📋 ${year} budget proposal</h3>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 10px;">
+        <div class="prev-summary-card"><h3>Proposed income</h3><h2 style="color:#1e8449;">${peso(ti)}</h2><div class="wz-muted">${prevYear} budget ${peso(curTot('income'))}${last ? ` · ${last.y} actual ${peso(lastTot('income'))}` : ''}</div></div>
+        <div class="prev-summary-card" style="border-top-color:#c0392b;"><h3>Proposed expense</h3><h2 style="color:#c0392b;">${peso(te)}</h2><div class="wz-muted">${prevYear} budget ${peso(curTot('expense'))}${last ? ` · ${last.y} actual ${peso(lastTot('expense'))}` : ''}</div></div>
+        <div class="prev-summary-card" style="border-top-color:#1a5276;"><h3>Net position</h3><h2 style="color:${net >= 0 ? '#1e8449' : '#c0392b'};">${net < 0 ? '-' : ''}${peso(Math.abs(net))}</h2><div class="wz-muted">${net >= 0 ? 'surplus' : 'deficit'}</div></div>
+      </div>`;
+    if (problems.length) html += `<div class="wz-note warn"><strong>Kailangang ayusin bago i-finalize:</strong><br>${problems.map(esc).join('<br>')}</div>`;
+    if (open) html += `<div class="wz-note warn">${open} Miscellaneous item(s) not yet evaluated - hindi sila kasama sa proposal hangga't hindi mo pinipili ang "Include".</div>`;
+    const adds = additions().filter(a => a.key);
+    if (adds.length) html += `<h4 style="margin:10px 0 6px; color:#1a5276;">From the Miscellaneous review</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Item</th><th>Side</th><th>Goes to</th><th class="n">Amount</th></tr></thead><tbody>${adds.map(a => `<tr><td>${esc(a.it.label)}</td><td>${a.it.side}</td><td>${esc(a.key)} <span class="wz-muted">${a.mode === 'new' ? '(new line)' : '(added)'}</span></td><td class="n">${peso(a.amt)}</td></tr>`).join('')}</tbody></table></div>`;
+    SIDES.forEach(side => {
+      const keys = lines(side).concat(newKeys[side]);
+      html += `<h4 style="margin:10px 0 6px; color:${side === 'income' ? '#1e8449' : '#c0392b'};">${side === 'income' ? '💰 Income' : '🧾 Expense'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th>Method</th>${last ? `<th class="n">${last.y} actual</th>` : ''}<th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">vs budget</th></tr></thead><tbody>${keys.map(k => {
+        const isNew = newKeys[side].includes(k); const st = isNew ? null : stateOf(side, k);
+        const m = isNew ? 'Miscellaneous review' : (METHODS.find(x => x.id === st.method) || {}).label + (INFL_METHODS.has(st.method) ? ` (${inflOf(st)}%)` : '');
+        const cur = Number((prevBudget[side] || {})[k]) || 0;
+        return `<tr><td>${esc(k)}${isNew ? ' <span class="wz-badge wz-possible">new</span>' : ''}</td><td>${esc(m)}</td>${last ? `<td class="n">${isNew ? '–' : peso(amtFor(side, k, last))}</td>` : ''}<td class="n">${cur ? peso(cur) : '–'}</td><td class="n"><strong>${peso(res[side][k])}</strong></td><td class="n">${deltaHtml(res[side][k], cur)}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    });
+    $('wz-pane-prev').innerHTML = html;
+  }
+
+  function basisNote() {
+    const parts = years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.partial ? (yi.factor > 1 ? `, ${yi.months} mo annualized` : `, ${yi.months} mo`) : ''})`);
+    const el = $('wz-basis-note');
+    if (!years.length) { el.className = 'wz-note warn'; el.innerHTML = `No recorded years before ${year} yet - choose "Current budget + inflation" or "Manual".`; return; }
+    el.className = 'wz-note';
+    el.innerHTML = `Basis for ${year}: <strong>${esc(parts.join(', '))}</strong>. Historical years are all funds as in the old statements (pass-through left out); GraceBooks years are this page's figures (Building Fund and transfers left out). Each line can use its own method and inflation - blank inflation uses the toolbar's ${esc(inflOf({}))}%.`;
+  }
+
+  function renderActive() {
+    ['income', 'expense', 'misc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).style.display = t === activeTab ? '' : 'none'; });
+    document.querySelectorAll('#wizardModal [data-wz-tab]').forEach(b => b.classList.toggle('active', b.dataset.wzTab === activeTab));
+    if (activeTab === 'income' || activeTab === 'expense') renderLines(activeTab);
+    else if (activeTab === 'misc') renderMisc();
+    else if (activeTab === 'map') renderMap();
+    else renderPreview();
+  }
+  function recomputeAll() { buildYears(); buildMisc(); basisNote(); renderActive(); }
+  function markDirty() { dirty = true; $('wz-status').textContent = 'Unsaved changes - Save draft to keep them, Finalize to apply.'; }
+
+  // ── load / save ──
+  async function getDoc(c, id) { try { const s = await db.collection(c).doc(id).get(); return s.exists ? s.data() : null; } catch (e) { console.warn(c, id, e && e.message); return undefined; } }
+  async function open() {
+    if (!isTreasurer()) { alert('Only the Treasurer can use the Budget Wizard.'); return; }
+    year = currentYear; prevYear = year - 1;
+    $('wizard-modal-title').textContent = `🪄 Budget Wizard for ${year}`;
+    $('wz-bulk-method').innerHTML = METHODS.filter(m => m.id !== 'manual').map(m => `<option value="${m.id}">${m.label}</option>`).join('');
+    $('wizardModal').classList.add('active');
+    ['income', 'expense', 'misc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
+    $('wz-basis-note').className = 'wz-note'; $('wz-basis-note').textContent = 'Loading past records…';
+    $('wz-status').textContent = '';
+    const histP = db.collection('historicalAnnual').get().then(s => { histOk = true; const o = {}; s.docs.forEach(d => { const x = d.data(); if (Number(x.year)) o[Number(x.year)] = x; }); return o; })
+      .catch(e => { console.warn('historicalAnnual', e && e.message); histOk = false; return {}; });
+    const miscP = window.GraceBooksMiscLines ? window.GraceBooksMiscLines.ready().catch(() => false) : Promise.resolve(false);
+    const [h, pb, map, draft, miscOk] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP]);
+    hist = h; miscLiveReady = !!miscOk;
+    prevBudget = { income: (pb && pb.income) || {}, expense: (pb && pb.expense) || {} };
+    savedMap = { income: {}, expense: {} };
+    ((map && map.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.histKey) savedMap[i.side][i.histKey] = i.target; });
+    lineState = { income: {}, expense: {} }; miscState = {}; draftMeta = null;
+    if (draft) {
+      if (draft.basisYears) $('wz-basis').value = String(draft.basisYears);
+      if (Number.isFinite(Number(draft.inflation))) $('wz-infl').value = String(draft.inflation);
+      if (typeof draft.annualize === 'boolean') $('wz-annualize').checked = draft.annualize;
+      (draft.lines || []).forEach(l => { if (l && SIDES.includes(l.side) && l.key) lineState[l.side][l.key] = { method: METHODS.some(m => m.id === l.method) ? l.method : 'avg_inf', infl: l.infl ?? null, amount: l.amount ?? null }; });
+      (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '' }; });
+      draftMeta = draft;
+      $('wz-status').textContent = `Draft loaded (saved ${String(draft.updatedAt || '').slice(0, 10)}${draft.updatedBy && draft.updatedBy.name ? ' by ' + draft.updatedBy.name : ''}${draft.finalizedAt ? ' · finalized ' + String(draft.finalizedAt).slice(0, 10) : ''}).`;
+    }
+    dirty = false; activeTab = 'income';
+    recomputeAll();
+  }
+  function close() {
+    if (dirty && !confirm('Close the wizard? Unsaved changes will be lost (use Save draft to keep them).')) return;
+    $('wizardModal').classList.remove('active'); dirty = false;
+  }
+  function draftPayload(extra) {
+    const user = firebase.auth().currentUser;
+    const linesOut = [];
+    SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); linesOut.push({ side, key: k, method: st.method, infl: st.infl === '' ? null : (st.infl ?? null), amount: st.method === 'manual' ? Math.round(Number(st.amount) || 0) : null, proposed: proposed(side, k) }); }));
+    const miscOut = Object.entries(miscState).filter(([, v]) => v && (v.decision || v.note)).map(([id, v]) => {
+      const it = miscItems.find(i => i.id === id);
+      return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
+    });
+    return { year, basisYears: settings().basis, inflation: Number.isFinite(settings().infl) ? settings().infl : 0, annualize: settings().annualize,
+      lines: linesOut, misc: miscOut, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' }, ...(extra || {}) };
+  }
+  function mapPayload() {
+    const items = [];
+    SIDES.forEach(side => Object.entries(savedMap[side]).forEach(([histKey, target]) => { if (target) items.push({ side, histKey, target }); }));
+    const user = firebase.auth().currentUser;
+    return { items, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' } };
+  }
+  async function audit(action, docId, before, after, summary) {
+    const user = firebase.auth().currentUser;
+    try {
+      await db.collection('auditLogs').add({ action, collection: docId.startsWith('budgets/') ? 'budgets' : 'settings', docId: docId.replace(/^\w+\//, ''), summary, before, after,
+        actorUid: user ? user.uid : '', actorEmail: user ? user.email : '', actorName: activeUserProfile.name || '', actorRole: activeUserProfile.role, createdAt: new Date().toISOString() });
+    } catch (e) { console.warn('audit', e && e.message); }
+  }
+  async function saveDraft(extra) {
+    if (!isTreasurer()) return false;
+    const p = draftPayload(extra);
+    try {
+      await db.collection('settings').doc('budgetWizard-' + year).set(p);
+      await db.collection('settings').doc('budgetWizardHistoryMap').set(mapPayload());
+      const decided = p.misc.filter(m => m.decision).length;
+      if (!extra) await audit('budget_wizard_draft_saved', 'settings/budgetWizard-' + year, null, { basisYears: p.basisYears, inflation: p.inflation, lines: p.lines.length, miscDecided: decided },
+        `Saved the ${year} Budget Wizard draft (${p.lines.length} lines, ${decided} Miscellaneous decisions)`);
+      dirty = false; draftMeta = p;
+      $('wz-status').textContent = `Draft saved ${new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}.`;
+      return true;
+    } catch (e) { console.error(e); alert('Could not save the draft. Please check the connection and try again.'); return false; }
+  }
+  async function finalize() {
+    if (!isTreasurer()) return;
+    const { res, newKeys, problems } = buildProposal();
+    if (problems.length) { activeTab = 'prev'; renderActive(); alert('Please fix these first:\n\n' + problems.join('\n')); return; }
+    const sum = o => Object.values(o).reduce((s, v) => s + (Number(v) || 0), 0);
+    const existing = SIDES.reduce((n, side) => n + Object.keys(res[side]).filter(k => Number((budgets[side] || {})[k]) > 0 && Number(budgets[side][k]) !== res[side][k]).length, 0);
+    const open = miscItems.filter(i => !(miscState[i.id] && miscState[i.id].decision)).length;
+    const msg = `Apply this proposal as the ${year} budget?\n\nIncome: ${peso(sum(res.income))}\nExpense: ${peso(sum(res.expense))}\nNew lines from Miscellaneous review: ${newKeys.income.length + newKeys.expense.length}` +
+      (existing ? `\n\n${existing} line(s) already have a different ${year} amount - they will be replaced.` : '') +
+      (open ? `\n${open} Miscellaneous item(s) are not evaluated and are left out.` : '') + '\n\nSchedules (which months a line falls in) are kept.';
+    if (!confirm(msg)) return;
+    const before = { income: sum(budgets.income || {}), expense: sum(budgets.expense || {}) };
+    const next = JSON.parse(JSON.stringify(budgets));
+    next.income = { ...(next.income || {}), ...res.income };
+    next.expense = { ...(next.expense || {}), ...res.expense };
+    const nextOrder = { ...accountOrder, income: (accountOrder.income || []).slice(), expense: (accountOrder.expense || []).slice() };
+    SIDES.forEach(side => newKeys[side].forEach(k => { if (!nextOrder[side].includes(k)) nextOrder[side].push(k); }));
+    try {
+      await db.collection('budgets').doc(String(year)).set(next);
+      if (newKeys.income.length || newKeys.expense.length) await db.collection('settings').doc('accountStructure').set(nextOrder);
+    } catch (e) { console.error(e); alert('Could not save the budget. Nothing was finalized - please try again.'); return; }
+    if (year === currentYear) budgets = next;
+    accountOrder = nextOrder;
+    const user = firebase.auth().currentUser;
+    await saveDraft({ finalizedAt: new Date().toISOString(), finalizedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' } });
+    await audit('budget_wizard_finalized', 'budgets/' + year, before, { income: sum(next.income), expense: sum(next.expense), newLines: newKeys },
+      `Applied the ${year} Budget Wizard proposal (income ${peso(sum(res.income))}, expense ${peso(sum(res.expense))}, ${newKeys.income.length + newKeys.expense.length} new line(s) from the Miscellaneous review)`);
+    dirty = false;
+    $('wizardModal').classList.remove('active');
+    if (typeof renderSetupList === 'function') renderSetupList();
+    if (typeof renderAll === 'function') renderAll();
+    alert(`✅ ${year} budget finalized and applied.`);
+  }
+
+  // ── events (delegated; no user text inside inline handlers) ──
+  function onLineInput(e) {
+    const tr = e.target.closest('tr[data-key]'); if (!tr) return;
+    const side = tr.dataset.side, key = tr.dataset.key, st = stateOf(side, key), f = e.target.dataset.f;
+    if (f === 'method') { st.method = e.target.value; if (st.method === 'manual' && st.amount === null) st.amount = proposed(side, key); }
+    else if (f === 'infl') { st.infl = e.target.value === '' ? null : Number(e.target.value); }
+    else if (f === 'amount') { st.amount = Math.round(Number(e.target.value) || 0); st.method = 'manual'; }
+    else return;
+    markDirty(); renderLines(side);
+  }
+  function onMiscInput(e) {
+    const tr = e.target.closest('tr[data-mid]'); if (!tr) return;
+    const id = tr.dataset.mid, f = e.target.dataset.m; if (!f) return;
+    const st = miscState[id] || (miscState[id] = { decision: '', amount: null, target: '', note: '' });
+    if (f === 'decision') {
+      st.decision = e.target.value;
+      if (st.decision === 'recur' && !st.target) { const it = miscItems.find(i => i.id === id); if (it && it.side === 'income' && lines('income').some(k => mainOf(k) === 'Occasional Offering')) st.target = 'new:Occasional Offering'; }
+    } else if (f === 'amount') st.amount = e.target.value === '' ? null : Math.round(Number(e.target.value) || 0);
+    else if (f === 'target') st.target = e.target.value;
+    else if (f === 'note') { st.note = e.target.value; markDirty(); return; }
+    markDirty(); buildMisc(); renderMisc();
+  }
+  function boot() {
+    window.openBudgetWizard = open;
+    window.closeBudgetWizard = close;
+    const modal = $('wizardModal');
+    modal.addEventListener('click', e => {
+      const b = e.target.closest('[data-wz],[data-wz-tab]'); if (!b) return;
+      if (b.dataset.wzTab) { activeTab = b.dataset.wzTab; renderActive(); return; }
+      const a = b.dataset.wz;
+      if (a === 'close') close();
+      else if (a === 'draft') saveDraft();
+      else if (a === 'finalize') finalize();
+      else if (a === 'bulk') {
+        const m = $('wz-bulk-method').value; const label = (METHODS.find(x => x.id === m) || {}).label;
+        if (!confirm(`Use "${label}" for every income and expense line? Lines you typed manually will also switch.`)) return;
+        SIDES.forEach(side => lines(side).forEach(k => { stateOf(side, k).method = m; }));
+        markDirty(); renderActive();
+      }
+    });
+    modal.addEventListener('change', e => {
+      const t = e.target;
+      if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-annualize') { markDirty(); recomputeAll(); return; }
+      if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
+      if (t.closest('#wz-pane-income, #wz-pane-expense')) onLineInput(e);
+      else if (t.closest('#wz-pane-misc')) onMiscInput(e);
+      else if (t.dataset.f === 'map') {
+        const tr = t.closest('tr[data-hk]'); savedMap[tr.dataset.side][tr.dataset.hk] = t.value;
+        markDirty(); buildYears(); buildMisc(); renderMap();
+      }
+    });
+  }
+  boot();
 })();
 </script>
 </body>
