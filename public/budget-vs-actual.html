@@ -3282,83 +3282,220 @@
 
   // ── proposal document for the Finance Committee (print / Report Archive) ──
   // Built only from the wizard's own figures; nothing here writes budgets/<year>.
+  // Written for readers who are not finance people: a one-page summary first, then one page per question (where the money
+  // comes from, where it goes, how this year went, what needs a decision), plain-language explanations and simple bars;
+  // every detailed table is kept, but in the appendix at the back. Each part starts on a new printed page.
   const mLabel = st => { const m = METHODS.find(x => x.id === st.method) || {}; return (m.label || '') + (INFL_METHODS.has(st.method) ? ` (${inflOf(st)}%)` : ''); };
+  // The method in plain words, for the main pages.
+  function plainMethod(st, c) {
+    const n = years.length, f = inflOf(st);
+    switch (st.method) {
+      case 'avg_inf': return `Average of the last ${n} year${n === 1 ? '' : 's'}, plus ${f}% for price increases`;
+      case 'avg': return `Average of the last ${n} year${n === 1 ? '' : 's'}`;
+      case 'cagr': return `Grows at its usual yearly rate (about ${pct(c.geo)} a year)`;
+      case 'amean': return `Grows at its average yearly change (about ${pct(c.arith)} a year)`;
+      case 'last_inf': return `This year's amount plus ${f}%`;
+      case 'last': return `Same as this year's amount`;
+      case 'trend': return 'Follows the direction of the past years';
+      case 'budget_inf': return `This year's budget plus ${f}%`;
+      case 'max': return 'The highest amount of the past years';
+      case 'fixed': return `Same as this year's budget`;
+      case 'manual': return 'Amount set by the Treasurer';
+      default: return '';
+    }
+  }
   function proposalBody() {
     const { res, newKeys, problems } = buildProposal();
     const sum = o => Object.values(o).reduce((t, v) => t + (Number(v) || 0), 0);
-    const last = years[years.length - 1];
     const ti = sum(res.income), te = sum(res.expense), net = ti - te;
-    const curTot = side => sum(prevBudget[side] || {});
-    const lastTot = side => last ? lines(side).reduce((t, k) => t + amtFor(side, k, last), 0) : 0;
+    const realYear = new Date().getFullYear();
+    const prevInfo = allYears.find(x => x.y === prevYear);
+    const soFar = prevInfo && prevInfo.source === 'live' && prevInfo.partial ? ' so far' : '';
     const chg = (p, b) => b ? `${p >= b ? '+' : ''}${((p - b) / b * 100).toFixed(1)}%` : (p ? 'new' : '–');
+    const signPeso = v => `${v >= 0 ? '+' : '-'}${peso(Math.abs(v))}`;
+    const mainKey = k => k.includes(' - ') ? mainOf(k) : k;
+    // per main category: prior budget, prior actual (recorded, not annualized), proposed
+    const groupsOf = side => {
+      const out = [];
+      lines(side).concat(newKeys[side]).forEach(k => {
+        const m = mainKey(k); let g = out.find(x => x.m === m);
+        if (!g) out.push(g = { m, keys: [], budget: 0, actual: 0, prop: 0, notes: [] });
+        g.keys.push(k);
+        const isNew = newKeys[side].includes(k);
+        const r = isNew ? { budget: 0, actual: 0 } : priorBva(side, k);
+        g.budget += r.budget; g.actual += r.actual || 0; g.prop += res[side][k] || 0;
+      });
+      return out;
+    };
+    const G = { income: groupsOf('income'), expense: groupsOf('expense') };
+    const tot = side => G[side].reduce((t, g) => ({ budget: t.budget + g.budget, actual: t.actual + g.actual, prop: t.prop + g.prop }), { budget: 0, actual: 0, prop: 0 });
+    const T = { income: tot('income'), expense: tot('expense') };
+    const bars = (vals, max) => `<div class="bars">${vals.map(([cls, v, lab]) => `<div class="bar-row"><span class="bar-lab">${lab}</span><span class="bar-track"><span class="bar ${cls}" style="width:${max > 0 ? Math.max(0.5, Math.abs(v) / max * 100).toFixed(1) : 0}%"></span></span><span class="bar-val">${peso(v)}</span></div>`).join('')}</div>`;
+    const legend = `<div class="legend"><span><i class="bar b-bud"></i>${prevYear} budget</span><span><i class="bar b-act"></i>${prevYear} actual${soFar}</span><span><i class="bar b-prop"></i>${year} proposed</span></div>`;
+    // what changed the most (by pesos, vs the prior year's budget), with the Treasurer's notes
+    const changes = side => lines(side).concat(newKeys[side]).map(k => {
+      const isNew = newKeys[side].includes(k); const st = isNew ? null : stateOf(side, k);
+      const b = isNew ? 0 : priorBva(side, k).budget; const p = res[side][k] || 0;
+      return { k, d: p - b, b, p, note: st ? st.note : 'Added from the Miscellaneous review', isNew };
+    }).filter(x => Math.abs(x.d) >= 1).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    const conf = []; SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); if (st.confirm) conf.push({ side, k, st, p: res[side][k] || 0 }); }));
+    const decided = d => miscItems.filter(i => (miscState[i.id] || {}).decision === d);
+    const incl = decided('recur'), watch = decided('watch'), out = decided('once').concat(decided('passthrough')), open = miscItems.filter(i => !(miscState[i.id] || {}).decision);
+
+    let h = `<style>
+      @page { size: A4 portrait; margin: 14mm; }
+      body { padding: 18px; font-size: 13px; line-height: 1.5; }
+      .page { page-break-before: always; break-before: page; padding-top: 6px; }
+      .page.first { page-break-before: auto; break-before: auto; }
+      .appx { page-break-before: always; break-before: page; }
+      .appx table { font-size: 10.5px; } .appx th, .appx td { padding: 4px 5px; }
+      h2 { color: #8B0000; font-size: 20px; margin: 0 0 2px; } .sub { color: #777; font-size: 12px; margin-bottom: 14px; }
+      .n { text-align: right; white-space: nowrap; } td, th { vertical-align: top; }
+      .draft { background: #fef5e7; border: 1px solid #e67e22; padding: 10px 12px; font-size: 12px; margin-bottom: 14px; }
+      .cards { display: flex; gap: 12px; margin: 10px 0 16px; flex-wrap: wrap; }
+      .card { flex: 1; min-width: 150px; border: 1px solid #ddd; border-top: 5px solid #8B0000; padding: 12px; }
+      .card .big { display: block; font-size: 24px; font-weight: bold; margin: 4px 0; } .card .small { font-size: 11px; color: #666; }
+      .good { color: #1e8449; } .bad { color: #c0392b; }
+      ul.points { margin: 6px 0 14px 20px; } ul.points li { margin-bottom: 6px; }
+      .toc { border: 1px solid #ddd; padding: 10px 14px; font-size: 12px; margin-top: 10px; } .toc a { color: #1a5276; }
+      .grp { border: 1px solid #eee; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; page-break-inside: avoid; break-inside: avoid; }
+      .grp-h { display: flex; justify-content: space-between; gap: 10px; font-weight: bold; font-size: 14px; }
+      .grp-h .chg { font-weight: normal; font-size: 12px; color: #555; }
+      .bars { margin-top: 6px; } .bar-row { display: flex; align-items: center; gap: 8px; font-size: 11px; margin: 2px 0; }
+      .bar-lab { width: 120px; color: #555; } .bar-track { flex: 1; background: #f4f4f4; height: 12px; border-radius: 3px; overflow: hidden; }
+      .bar { display: inline-block; height: 12px; border-radius: 3px; vertical-align: middle; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .bar-val { width: 95px; text-align: right; white-space: nowrap; }
+      .b-bud { background: #b0bec5; } .b-act { background: #5d8aa8; } .b-prop { background: #8B0000; }
+      .legend { display: flex; gap: 16px; font-size: 11px; color: #555; margin: 4px 0 12px; } .legend i { display: inline-block; width: 14px; margin-right: 5px; }
+      .how { font-size: 11px; color: #555; margin-top: 6px; } .how li { margin-left: 16px; }
+      .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #eee; white-space: nowrap; }
+      .p-ok { background: #e8f8f5; color: #117a65; } .p-over { background: #fadbd8; color: #922b21; } .p-under { background: #fef5e7; color: #9c640c; }
+      .note { font-size: 11px; color: #555; } .flag { background: #fef9e7; }
+      .grp-row td { background: #f4f6f7; font-weight: bold; color: #8B0000; } .tot td { font-weight: bold; border-top: 2px solid #8B0000; }
+    </style>`;
+
+    // ── Page 1: at a glance ──
+    const incCh = T.income.budget ? (ti - T.income.budget) / T.income.budget * 100 : null;
+    const expCh = T.expense.budget ? (te - T.expense.budget) / T.expense.budget * 100 : null;
+    const pts = [];
+    pts.push(`We expect to receive <b>${peso(ti)}</b> in ${year}${incCh === null ? '' : ` - ${incCh >= 0 ? 'up' : 'down'} ${Math.abs(incCh).toFixed(1)}% from this year's budget of ${peso(T.income.budget)}`}.`);
+    pts.push(`We plan to spend <b>${peso(te)}</b>${expCh === null ? '' : ` - ${expCh >= 0 ? 'up' : 'down'} ${Math.abs(expCh).toFixed(1)}% from this year's budget of ${peso(T.expense.budget)}`}.`);
+    pts.push(net >= 0 ? `That leaves an expected <b class="good">surplus of ${peso(net)}</b> (more coming in than going out).` : `That leaves an expected <b class="bad">shortfall of ${peso(-net)}</b> (more going out than coming in) - the Committee may want to adjust some lines.`);
+    if (prevInfo && T.income.budget) pts.push(`How ${prevYear} went${soFar}: we received ${(T.income.actual / T.income.budget * 100).toFixed(0)}% of the income we budgeted and spent ${T.expense.budget ? (T.expense.actual / T.expense.budget * 100).toFixed(0) : '–'}% of the spending budget (page 4).`);
+    const bigExp = changes('expense').filter(x => x.d > 0).slice(0, 3);
+    if (bigExp.length) pts.push(`Biggest spending increases: ${bigExp.map(x => `${esc(x.k)} (${signPeso(x.d)})`).join(', ')}.`);
+    if (conf.length) pts.push(`<b>${conf.length}</b> line${conf.length === 1 ? ' is' : 's are'} still waiting for figures from the District / Annual Conference (page 5).`);
+    if (incl.length || watch.length || open.length) pts.push(`Unbudgeted items from past years: ${incl.length} proposed to be included, ${watch.length} to watch${open.length ? `, ${open.length} still to decide` : ''} (page 5).`);
+    h += `<div class="page first"><h2>${year} budget at a glance</h2><div class="sub">Draft budget for January - December ${year}</div>
+      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.</div>
+      <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti)}</span><span class="small">${prevYear} budget ${peso(T.income.budget)}</span></div>
+      <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${prevYear} budget ${peso(T.expense.budget)}</span></div>
+      <div class="card" style="border-top-color:${net >= 0 ? '#1e8449' : '#c0392b'}">${net >= 0 ? 'Expected surplus' : 'Expected shortfall'}<span class="big ${net >= 0 ? 'good' : 'bad'}">${peso(Math.abs(net))}</span><span class="small">coming in minus going out</span></div></div>
+      <h3>In short</h3><ul class="points">${pts.map(p => `<li>${p}</li>`).join('')}</ul>
+      ${problems.length ? `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>` : ''}
+      <div class="toc"><b>Inside this proposal</b><br>1. At a glance (this page)<br>2. Where the money comes from<br>3. Where the money goes<br>4. How ${prevYear} went - budget vs actual<br>5. Decisions needed: items for confirmation and unbudgeted items<br>Appendix A-D: detailed tables, what each line covers, and how the numbers were computed</div></div>`;
+
+    // ── Pages 2-3: income / expenses by main category ──
+    const sidePage = (side, num, title, lead) => {
+      const max = Math.max(1, ...G[side].map(g => Math.max(g.budget, g.actual, g.prop)));
+      let x = `<div class="page"><h2>${num}. ${title}</h2><div class="sub">${lead}</div>${legend}`;
+      G[side].forEach(g => {
+        const how = g.keys.map(k => {
+          const isNew = newKeys[side].includes(k);
+          const st = isNew ? null : stateOf(side, k); const c = isNew ? null : calc(side, k);
+          const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
+          return `<li><b>${esc(label)}</b> ${peso(res[side][k] || 0)} - ${isNew ? 'new line, added after reviewing past unbudgeted spending' : esc(plainMethod(st, c))}${st && st.note ? `. <i>${esc(st.note)}</i>` : ''}${st && st.confirm ? ' <span class="pill p-under">waiting for District / Conference</span>' : ''}</li>`;
+        }).join('');
+        x += `<div class="grp"><div class="grp-h"><span>${esc(g.m)}</span><span>${peso(g.prop)} <span class="chg">(${chg(g.prop, g.budget)} vs ${prevYear} budget)</span></span></div>
+          ${bars([['b-bud', g.budget, `${prevYear} budget`], ['b-act', g.actual, `${prevYear} actual${soFar}`], ['b-prop', g.prop, `${year} proposed`]], max)}
+          <ul class="how">${how}</ul></div>`;
+      });
+      x += `<div class="grp"><div class="grp-h"><span>TOTAL</span><span>${peso(T[side].prop)} <span class="chg">(${chg(T[side].prop, T[side].budget)} vs ${prevYear} budget)</span></span></div></div></div>`;
+      return x;
+    };
+    h += sidePage('income', 2, 'Where the money comes from', `Each group shows this year's budget, what actually came in${soFar}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
+    h += sidePage('expense', 3, 'Where the money goes', `Each group shows this year's budget, what was actually spent${soFar}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
+
+    // ── Page 4: how the prior year went (main categories, plain status) ──
+    h += `<div class="page"><h2>4. How ${prevYear} went - budget vs actual</h2><div class="sub">${prevInfo ? `What we planned for ${prevYear} and what actually happened${soFar ? ` (recorded through ${esc(lastLiveDate || 'today')}; the year is not finished)` : ''}. This is the starting point for the ${year} amounts.` : `No ${prevYear} records yet.`}</div>`;
+    if (prevInfo) SIDES.forEach(side => {
+      const isInc = side === 'income';
+      const status = g => { if (!g.budget) return g.actual ? '<span class="pill">not in the budget</span>' : ''; const u = g.actual / g.budget * 100;
+        return isInc ? (u >= 100 ? '<span class="pill p-ok">reached the target</span>' : u >= 90 ? '<span class="pill p-ok">almost reached</span>' : '<span class="pill p-under">below the target</span>')
+                     : (u > 100 ? '<span class="pill p-over">spent more than budgeted</span>' : u >= 75 ? '<span class="pill p-ok">within the budget</span>' : '<span class="pill p-under">spent much less</span>'); };
+      h += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table><thead><tr><th>Group</th><th class="n">Budget</th><th class="n">Actual${soFar}</th><th class="n">${isInc ? 'Received' : 'Used'}</th><th>What it means</th></tr></thead><tbody>
+        ${G[side].filter(g => g.budget || g.actual).map(g => `<tr><td>${esc(g.m)}</td><td class="n">${g.budget ? peso(g.budget) : '–'}</td><td class="n">${peso(g.actual)}</td><td class="n">${g.budget ? (g.actual / g.budget * 100).toFixed(0) + '%' : '–'}</td><td>${status(g)}</td></tr>`).join('')}
+        <tr class="tot"><td>TOTAL</td><td class="n">${peso(T[side].budget)}</td><td class="n">${peso(T[side].actual)}</td><td class="n">${T[side].budget ? (T[side].actual / T[side].budget * 100).toFixed(0) + '%' : '–'}</td><td></td></tr></tbody></table>`;
+    });
+    const mi = miscItems.filter(i => Math.abs(i.byYear[prevYear] || 0) >= 0.005);
+    if (mi.length) h += `<p class="note">Not in the ${prevYear} budget but still received or spent (Miscellaneous): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])}`).join('; ')}. See page 5 for whether they will happen again.</p>`;
+    h += `<p class="note">Line-by-line figures are in Appendix B.</p></div>`;
+
+    // ── Page 5: decisions ──
+    const lvlPlain = { likely: 'Happened most years - likely again', possible: 'Happened before - may happen again', once: 'Happened once - probably not again', pt: 'Collected only to be passed on' };
+    const miscList = (arr, withAmt) => `<table><thead><tr><th>Item</th><th>${allYears.slice(-3).map(yi => yi.y).join(' / ')}</th><th>Past record</th>${withAmt ? `<th class="n">${year} amount</th>` : ''}<th>Notes</th></tr></thead><tbody>${arr.map(i => {
+      const a = additions().find(x => x.it.id === i.id); const st = miscState[i.id] || {};
+      return `<tr><td>${esc(i.label)} <span class="note">(${i.side === 'income' ? 'income' : 'spending'})</span></td><td class="note">${allYears.slice(-3).map(yi => Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–').join(' / ')}</td><td>${lvlPlain[i.level]}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
+    h += `<div class="page"><h2>5. Decisions needed</h2><div class="sub">Items the Committee should look at before the budget is final.</div>`;
+    h += `<h3>Waiting for the District / Annual Conference</h3>${conf.length ? `<table><thead><tr><th>Line</th><th class="n">Amount for now</th><th>Notes</th></tr></thead><tbody>${conf.map(x => `<tr><td>${esc(x.k)}</td><td class="n">${peso(x.p)}</td><td class="note">${esc(x.st.note || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="note">None.</p>'}`;
+    h += `<h3>Unbudgeted items from past years - will they happen again?</h3><p class="note">Every item below was received or spent outside the budget before. For each one we looked at how often it happened. Items we expect again are added to the budget so they are planned for; the rest stay outside the budget.</p>`;
+    if (incl.length) h += `<h4>Proposed to include in the ${year} budget</h4>${miscList(incl, true)}`;
+    if (watch.length) h += `<h4>Not in the budget yet - we will watch these</h4>${miscList(watch, false)}`;
+    if (out.length) h += `<h4>Not in the budget - one-time, or collected only to be passed on</h4>${miscList(out, false)}`;
+    if (open.length) h += `<h4>Still to decide</h4>${miscList(open, false)}`;
+    if (!miscItems.length) h += '<p class="note">No unbudgeted items found.</p>';
+    h += '</div>';
+
+    // ── Appendix A: detailed lines ──
+    const last = years[years.length - 1];
     const yh = years.map(yi => `<th class="n">${yi.y}${yi.source === 'live' ? '' : '*'}${yi.partial && yi.factor > 1 ? '†' : ''}</th>`).join('');
-    let h = `<style>@page { size: A4 landscape; margin: 12mm; } body { padding: 18px; } table { font-size: 11px; } th, td { padding: 5px 6px; vertical-align: top; }
-      .n { text-align: right; white-space: nowrap; } .grp td { background: #f4f6f7; font-weight: bold; color: #8B0000; } .tot td { font-weight: bold; border-top: 2px solid #8B0000; }
-      .draft { background: #fef5e7; border: 1px solid #e67e22; padding: 10px 12px; font-size: 12px; margin-bottom: 14px; line-height: 1.5; }
-      .cards { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; } .card { flex: 1; min-width: 180px; border: 1px solid #ddd; border-top: 4px solid #8B0000; padding: 10px; }
-      .card b { display: block; font-size: 18px; margin-top: 4px; } .muted { color: #777; font-size: 10px; } .flag { background: #fef9e7; } .note { font-size: 10px; color: #555; }</style>
-      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after review and after the District / Annual Conference confirm their figures.</div>
-      <div class="cards"><div class="card">Proposed income<b>${peso(ti)}</b><span class="muted">${prevYear} budget ${peso(curTot('income'))}${last ? ` · ${last.y} actual ${peso(lastTot('income'))}` : ''}</span></div>
-      <div class="card">Proposed expense<b>${peso(te)}</b><span class="muted">${prevYear} budget ${peso(curTot('expense'))}${last ? ` · ${last.y} actual ${peso(lastTot('expense'))}` : ''}</span></div>
-      <div class="card">Net position<b>${net < 0 ? '-' : ''}${peso(Math.abs(net))}</b><span class="muted">${net >= 0 ? 'surplus' : 'deficit'}</span></div></div>`;
-    if (problems.length) h += `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>`;
+    h += `<div class="appx"><h2>Appendix A. Detailed lines</h2><div class="sub">Every budget line with its past amounts and how the ${year} amount was computed.</div>`;
     SIDES.forEach(side => {
       const title = side === 'income' ? 'Income' : 'Expenses';
-      h += `<h3>${title}</h3><table><thead><tr><th>Line</th>${yh}<th class="n">Growth / yr<br>(geo · avg)</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">Change</th><th>Basis</th><th>Notes</th></tr></thead><tbody>`;
-      const keys = lines(side).concat(newKeys[side]);
-      const groups = []; keys.forEach(k => { const m = k.includes(' - ') ? mainOf(k) : '(other)'; let g = groups.find(x => x.m === m); if (!g) groups.push(g = { m, keys: [] }); g.keys.push(k); });
-      groups.forEach(g => {
-        h += `<tr class="grp"><td colspan="${years.length + 7}">${esc(g.m)}</td></tr>`;
-        let gc = 0, gp = 0; const gv = years.map(() => 0);
+      h += `<h3>${title}</h3><table><thead><tr><th>Line</th>${yh}<th class="n">Growth / yr<br>(geo · avg)</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">Change</th><th>Method</th><th>Notes</th></tr></thead><tbody>`;
+      G[side].forEach(g => {
+        h += `<tr class="grp-row"><td colspan="${years.length + 7}">${esc(g.m)}</td></tr>`;
         g.keys.forEach(k => {
           const isNew = newKeys[side].includes(k); const st = isNew ? { method: '', note: '', confirm: false } : stateOf(side, k);
           const c = isNew ? { vals: years.map(() => 0), geo: null, arith: null, cur: 0 } : calc(side, k);
-          const p = res[side][k] || 0; gc += c.cur; gp += p; c.vals.forEach((v, i) => { gv[i] += v; });
+          const p = res[side][k] || 0;
           const add = additions().filter(a => a.key === k).map(a => `incl. ${a.it.label} ${peso(a.amt)} (Misc. review)`).join('; ');
           const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
           h += `<tr${st.confirm ? ' class="flag"' : ''}><td>${esc(label)}${isNew ? ' <i>(new line)</i>' : ''}${st.confirm ? ' <b>[for confirmation]</b>' : ''}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '–'}</td>`).join('')}
             <td class="n">${c.geo === null && c.arith === null ? '–' : `${pct(c.geo)} · ${pct(c.arith)}`}</td><td class="n">${c.cur ? peso(c.cur) : '–'}</td><td class="n"><b>${peso(p)}</b></td><td class="n">${chg(p, c.cur)}</td>
             <td>${isNew ? 'Miscellaneous review' : esc(mLabel(st))}</td><td class="note">${esc([st.note, add].filter(Boolean).join(' · '))}</td></tr>`;
         });
-        h += `<tr class="tot"><td>Total ${esc(g.m)}</td>${gv.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td></td><td class="n">${peso(gc)}</td><td class="n">${peso(gp)}</td><td class="n">${chg(gp, gc)}</td><td colspan="2"></td></tr>`;
       });
-      h += `<tr class="tot"><td>TOTAL ${title.toUpperCase()}</td>${years.map(() => '<td></td>').join('')}<td></td><td class="n">${peso(curTot(side))}</td><td class="n">${peso(sum(res[side]))}</td><td class="n">${chg(sum(res[side]), curTot(side))}</td><td colspan="2"></td></tr></tbody></table>`;
+      h += `<tr class="tot"><td>TOTAL ${title.toUpperCase()}</td>${years.map(() => '<td></td>').join('')}<td></td><td class="n">${peso(T[side].budget)}</td><td class="n">${peso(T[side].prop)}</td><td class="n">${chg(T[side].prop, T[side].budget)}</td><td colspan="2"></td></tr></tbody></table>`;
     });
-    {
-      const yi = allYears.find(x => x.y === prevYear);
-      const thru = yi && yi.source === 'live' && yi.partial ? ` (actual recorded through ${esc(lastLiveDate || 'today')})` : '';
-      h += `<h3>${prevYear} Budget vs Actual - basis for ${year}${thru}</h3>`;
-      if (!yi) h += `<p class="note">No ${prevYear} records yet.</p>`;
-      else SIDES.forEach(side => {
-        const isInc = side === 'income';
-        let tb = 0, ta = 0;
-        const rows = lines(side).map(k => { const r = priorBva(side, k); if (!r.budget && !r.actual) return ''; tb += r.budget; ta += r.actual;
-          const v = r.actual - r.budget; const used = r.budget ? r.actual / r.budget * 100 : null;
-          const flag = r.budget ? (isInc ? (used < 90 ? 'below target' : used > 110 ? 'above target' : 'on target') : (used > 100 ? 'over budget' : used < 75 ? 'well under budget' : 'within budget')) : 'no budget';
-          return `<tr${(!isInc && used > 100) || (isInc && used !== null && used < 90) ? ' class="flag"' : ''}><td>${esc(k)}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${peso(r.actual)}</td><td class="n">${v >= 0 ? '+' : '-'}${peso(Math.abs(v))}</td><td class="n">${used === null ? '–' : used.toFixed(1) + '%'}</td><td>${flag}</td></tr>`; }).join('');
-        h += `<h4>${isInc ? 'Income' : 'Expenses'}</h4><table><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${prevYear} actual</th><th class="n">Variance</th><th class="n">${isInc ? '% achieved' : '% used'}</th><th>Remark</th></tr></thead><tbody>${rows || `<tr><td colspan="6">No ${side} lines.</td></tr>`}
-          <tr class="tot"><td>TOTAL</td><td class="n">${peso(tb)}</td><td class="n">${peso(ta)}</td><td class="n">${ta - tb >= 0 ? '+' : '-'}${peso(Math.abs(ta - tb))}</td><td class="n">${tb ? (ta / tb * 100).toFixed(1) + '%' : '–'}</td><td></td></tr></tbody></table>`;
-      });
-      const mi = miscItems.filter(i => Math.abs(i.byYear[prevYear] || 0) >= 0.005);
-      if (mi.length) h += `<p class="note">Also spent/received outside the budget in ${prevYear} (Miscellaneous / Unbudgeted): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])} (${i.side})`).join('; ')}.</p>`;
-    }
+    h += '</div>';
+
+    // ── Appendix B: prior-year budget vs actual per line ──
+    h += `<div class="appx"><h2>Appendix B. ${prevYear} budget vs actual, line by line</h2><div class="sub">${soFar ? `Actual recorded through ${esc(lastLiveDate || 'today')}.` : ''}</div>`;
+    if (!prevInfo) h += `<p class="note">No ${prevYear} records yet.</p>`;
+    else SIDES.forEach(side => {
+      const isInc = side === 'income'; let tb = 0, ta = 0;
+      const rows = lines(side).map(k => { const r = priorBva(side, k); if (!r.budget && !r.actual) return ''; tb += r.budget; ta += r.actual;
+        const used = r.budget ? r.actual / r.budget * 100 : null;
+        return `<tr${(!isInc && used > 100) || (isInc && used !== null && used < 90) ? ' class="flag"' : ''}><td>${esc(k)}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${peso(r.actual)}</td><td class="n">${signPeso(r.actual - r.budget)}</td><td class="n">${used === null ? '–' : used.toFixed(1) + '%'}</td></tr>`; }).join('');
+      h += `<h3>${isInc ? 'Income' : 'Expenses'}</h3><table><thead><tr><th>Line</th><th class="n">Budget</th><th class="n">Actual</th><th class="n">Difference</th><th class="n">${isInc ? '% received' : '% used'}</th></tr></thead><tbody>${rows}<tr class="tot"><td>TOTAL</td><td class="n">${peso(tb)}</td><td class="n">${peso(ta)}</td><td class="n">${signPeso(ta - tb)}</td><td class="n">${tb ? (ta / tb * 100).toFixed(1) + '%' : '–'}</td></tr></tbody></table>`;
+    });
+    h += '</div>';
+
+    // ── Appendix C: line descriptions ──
     const described = []; SIDES.forEach(side => lines(side).forEach(k => { const d = String(descState[side][k] || '').trim(); if (d) described.push({ side, k, d }); }));
-    if (described.length) h += `<h3>What each budget line covers</h3><p class="note">Anything not covered by a line's description is recorded as Miscellaneous (Unbudgeted).</p><table><thead><tr><th>Line</th><th>Side</th><th>Covers</th></tr></thead><tbody>${described.map(x => `<tr><td>${esc(x.k)}</td><td>${x.side}</td><td>${esc(x.d)}</td></tr>`).join('')}</tbody></table>`;
-    const conf = []; SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); if (st.confirm) conf.push({ side, k, st, p: res[side][k] || 0 }); }));
-    if (conf.length) h += `<h3>For confirmation (District / Annual Conference)</h3><table><thead><tr><th>Line</th><th class="n">${year} proposed</th><th>Notes</th></tr></thead><tbody>${conf.map(x => `<tr><td>${esc(x.k)}</td><td class="n">${peso(x.p)}</td><td>${esc(x.st.note || '')}</td></tr>`).join('')}</tbody></table>`;
-    const decided = d => miscItems.filter(i => (miscState[i.id] || {}).decision === d);
-    const lvl = { likely: 'Likely to recur', possible: 'Possible', once: 'Looks one-time', pt: 'Pass-through' };
-    const miscRows = (arr, withAmt) => arr.map(i => { const st = miscState[i.id] || {}; const a = additions().find(x => x.it.id === i.id);
-      return `<tr><td>${esc(i.label)}</td><td>${i.side}</td>${allYears.slice(-3).map(yi => `<td class="n">${Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–'}</td>`).join('')}<td>${lvl[i.level]}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td><td>${a && a.key ? esc(a.key) : ''}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('');
-    const mh = withAmt => `<thead><tr><th>Item</th><th>Side</th>${allYears.slice(-3).map(yi => `<th class="n">${yi.y}</th>`).join('')}<th>Record suggests</th>${withAmt ? `<th class="n">${year} amount</th><th>Goes to</th>` : ''}<th>Notes</th></tr></thead>`;
-    h += '<h3>Miscellaneous (Unbudgeted) items - will they recur?</h3>';
-    const inc = decided('recur'), watch = decided('watch'), out = decided('once').concat(decided('passthrough')), open = miscItems.filter(i => !(miscState[i.id] || {}).decision);
-    if (inc.length) h += `<h4>Included in the ${year} budget</h4><table>${mh(true)}<tbody>${miscRows(inc, true)}</tbody></table>`;
-    if (watch.length) h += `<h4>Not budgeted yet - to watch</h4><table>${mh(false)}<tbody>${miscRows(watch, false)}</tbody></table>`;
-    if (out.length) h += `<h4>Not budgeted - one-time or pass-through</h4><table>${mh(false)}<tbody>${miscRows(out, false)}</tbody></table>`;
-    if (open.length) h += `<h4>Not yet evaluated</h4><table>${mh(false)}<tbody>${miscRows(open, false)}</tbody></table>`;
-    if (!miscItems.length) h += '<p class="note">No Miscellaneous items found.</p>';
-    h += `<h3>Basis</h3><p class="note">Years: ${years.map(yi => `${yi.y} ${yi.source === 'live' ? '(GraceBooks records)' : '(historical records*)'}${yi.partial && yi.factor > 1 ? ` annualized from ${yi.months} months†` : ''}`).join(', ') || 'none'}. * Historical records are all funds as in the signed statements, pass-through left out. † The current year is not finished, so its amounts were scaled up to a full year. Growth / yr: geo = compound (geometric mean) yearly growth from the first to the last year; avg = arithmetic mean of the yearly % changes. Default inflation ${esc(inflOf({}))}%. Recurrence suggestions come only from each item's own record (years and months it appeared).</p>`;
+    h += `<div class="appx"><h2>Appendix C. What each budget line covers</h2><div class="sub">Anything not covered by a line's description is recorded as Miscellaneous (Unbudgeted).</div>${described.length ? `<table><thead><tr><th>Line</th><th>Covers</th></tr></thead><tbody>${described.map(x => `<tr><td>${esc(x.k)}</td><td>${esc(x.d)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No descriptions written yet.</p>'}</div>`;
+
+    // ── Appendix D: how the numbers were computed ──
+    h += `<div class="appx"><h2>Appendix D. How the numbers were computed</h2><ul class="points">
+      <li><b>Past years used:</b> ${years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks records' : 'historical records*'}${yi.partial && yi.factor > 1 ? `, scaled up from ${yi.months} months to a full year†` : ''})`).join(', ') || 'none'}.</li>
+      <li>* <b>Historical records</b> are the figures from the church's signed statements before GraceBooks (all funds; money collected only to be passed on is left out).</li>
+      <li>† <b>Scaled up:</b> ${realYear} is not finished, so its amounts were scaled up to a full year when used as a basis. The "${prevYear} actual" columns on pages 2-4 are NOT scaled - they show what was recorded so far.</li>
+      <li><b>Average + inflation:</b> the average of the past years, plus a percentage for expected price increases (default ${esc(inflOf({}))}%).</li>
+      <li><b>Growth (geometric / CAGR):</b> the steady yearly growth rate that takes the first year's amount to the last year's amount. Good for giving that grows steadily, like tithes.</li>
+      <li><b>Growth (arithmetic mean):</b> the simple average of each year's % change. Close to the geometric rate when growth is steady; higher when some years jumped.</li>
+      <li><b>Fixed:</b> the same as this year's budget (e.g. salaries already agreed).</li>
+      <li><b>Unbudgeted items:</b> "likely again" means it happened last year and in at least 2 of the last 3 years (or in 3 or more months last year). This only uses the item's own record; the Treasurer makes the final call.</li></ul></div>`;
     return h;
   }
   function printProposal() {
