@@ -538,8 +538,15 @@
         <label for="wz-infl">Inflation (%):</label>
         <input type="number" id="wz-infl" value="5" step="0.1" style="width: 70px;">
       </div>
-      <div id="wz-annualize-wrap" style="display:none;">
-        <label style="font-weight:500;"><input type="checkbox" id="wz-annualize" checked> <span id="wz-annualize-label">Annualize the current year</span></label>
+      <div id="wz-cur-wrap" style="display:none;">
+        <label for="wz-cutoff"><span id="wz-cur-year">This year</span> actual through:</label>
+        <select id="wz-cutoff"></select>
+        <label for="wz-curmode">rest of the year:</label>
+        <select id="wz-curmode">
+          <option value="est">Estimate from last year's same months</option>
+          <option value="ann">Scale up evenly (straight line)</option>
+          <option value="none">Leave out (actual only)</option>
+        </select>
       </div>
       <div class="wz-bulk">
         <label for="wz-bulk-method">Use method:</label>
@@ -2543,10 +2550,11 @@
   // Basis, as print-report.html builds it (undated = 2026-01-01; special-project income and duplicate cash advance returns out;
   // transfers out; General Fund only). Then the Miscellaneous (Unbudgeted) entries of the selected YEAR, grouped by
   // side + normalizeGroupKey(label) - exactly the keys print-report.html / council-dashboard.html compare with passThroughItems.
-  function compute(year) {
+  function compute(year, throughMonth) {
     const S = buildBudgetStructure();
     const dflt = d => d.date ? d : { ...d, date: '2026-01-01' };
-    const inYear = d => String(d.date).slice(0, 4) === String(year);
+    // throughMonth (Budget Wizard only): count only entries up to that month (1-12) of the year.
+    const inYear = d => String(d.date).slice(0, 4) === String(year) && (!throughMonth || (parseInt(String(d.date).slice(5, 7), 10) || 0) <= throughMonth);
     const lines = { income: {}, expense: {} };
     const add = (side, label, d) => {
       const key = side + '|' + normalizeGroupKey(label);
@@ -2642,7 +2650,7 @@
   // Read-only hook for the Budget Wizard (Treasurer only): the same Miscellaneous (Unbudgeted) lines, per year.
   window.GraceBooksMiscLines = {
     ready: () => (isTreasurer() ? load().then(() => loaded) : Promise.resolve(false)),
-    compute: year => (loaded ? compute(year) : { income: [], expense: [] }),
+    compute: (year, throughMonth) => (loaded ? compute(year, throughMonth) : { income: [], expense: [] }),
     isTagged: (side, key) => (loaded ? isTagged(side, normalizeGroupKey(key)) : false)
   };
 
@@ -2723,6 +2731,15 @@
   let miscLiveReady = false;
   let lineLabels = { income: {}, expense: {} };  // side -> key -> groupKey -> { label, n, amt } (what the live entries were for)
   let lastLiveDate = '';
+  // The year still in progress (the real calendar year, when it is a basis year): its live entries are only counted through
+  // the chosen cutoff month (default = the last finished month), so December entries keyed in early never mix a half month
+  // into the figures. The rest of the year is estimated per line from the PREVIOUS year's same months (live or
+  // historicalMonthly), or from that year's budget schedule when the line had nothing last year; or scaled up evenly; or left out.
+  let liveMon = { income: {}, expense: {} };     // side -> year -> month (1-12) -> key -> amount
+  let histMonDocs = null;                        // historicalMonthly docs of (current year - 1), loaded once; null = none / not readable
+  let histMon = { income: {}, expense: {} };     // side -> month -> key -> amount (mapped, pass-through left out)
+  let prevSched = { income: {}, expense: {} };   // budgets/<prevYear> schedules
+  let curInfo = null;                            // { y, cutoff, mode } when the in-progress year is a basis year
   let descState = { income: {}, expense: {} };   // side -> key -> description (settings/budgetLineDescriptions)
   let descSaved = { income: {}, expense: {} };
   let activeTab = 'income';
@@ -2732,8 +2749,20 @@
   const settings = () => ({
     basis: parseInt($('wz-basis').value, 10) || 3,
     infl: parseFloat($('wz-infl').value),
-    annualize: $('wz-annualize').checked
+    cutoff: parseInt($('wz-cutoff').value, 10) || 0,
+    curMode: $('wz-curmode').value || 'est'
   });
+  const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthSpan = (a, b) => a > b ? '' : (a === b ? MONTHS[a - 1] : `${MONTHS[a - 1]}-${MONTHS[b - 1]}`);
+  const lastDay = (y, m) => new Date(y, m, 0).getDate();
+  // In-progress year: how its basis figure was made, in a few words (for headers / notes).
+  function curLabel(yi, actualOnly) {
+    if (!yi || !yi.isCurrent || !yi.partial) return '';
+    const a = monthSpan(1, yi.cutoff) + ' actual';
+    if (actualOnly || yi.mode === 'none') return a;
+    if (yi.mode === 'ann') return `${a}, scaled to 12 mo`;
+    return `${a} + ${monthSpan(yi.cutoff + 1, 12)} est.`;
+  }
   const inflOf = st => (st && st.infl !== null && st.infl !== undefined && st.infl !== '' && Number.isFinite(Number(st.infl))) ? Number(st.infl) : (Number.isFinite(settings().infl) ? settings().infl : 0);
   const lines = side => (accountOrder[side] || []).slice();
 
@@ -2751,8 +2780,9 @@
     };
   }
   function buildLive() {
-    liveByYear = { income: {}, expense: {} }; lineLabels = { income: {}, expense: {} }; lastLiveDate = '';
+    liveByYear = { income: {}, expense: {} }; lineLabels = { income: {}, expense: {} }; lastLiveDate = ''; liveMon = { income: {}, expense: {} };
     const liveMonths = {};
+    const realYear = new Date().getFullYear(); const cut = curCutoff();
     SIDES.forEach(side => {
       const match = liveKeyMatcher(side);
       const pool = side === 'income' ? actualIncome.filter(d => !isBuildingFund(d) && !isTransfer(d)) : actualExpense.filter(d => !isTransfer(d));
@@ -2760,11 +2790,13 @@
         const ds = String(d.date || '2026-01-01');
         const y = parseInt(ds.slice(0, 4), 10), m = parseInt(ds.slice(5, 7), 10);
         if (!y) return;
+        if (y === realYear && cut && m > cut) return;                 // after the cutoff: not counted (the rest of the year is estimated)
         (liveMonths[y] || (liveMonths[y] = new Set())).add(m);
         const k = match(side === 'income' ? (d.budgetCategory || d.type) : (d.budgetCategory || d.category));
         if (!k) return;
         const yy = liveByYear[side][y] || (liveByYear[side][y] = {});
         yy[k] = (yy[k] || 0) + (parseFloat(d.amount) || 0);
+        if (m >= 1 && m <= 12) { const ym = liveMon[side][y] || (liveMon[side][y] = {}); const mm = ym[m] || (ym[m] = {}); mm[k] = (mm[k] || 0) + (parseFloat(d.amount) || 0); }
         if (ds > lastLiveDate && ds <= new Date().toISOString().slice(0, 10)) lastLiveDate = ds;
         const lab = String((side === 'income' ? (d.budgetDetails || d.notes) : (d.sub || d.notes || d.payee)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
         if (lab && !/^(n\/?a|none|others?|misc(ellaneous)?|-+)$/i.test(lab) && norm(lab) !== norm(lastSeg(k))) {
@@ -2809,7 +2841,50 @@
         yy[t] = (yy[t] || 0) + a;
       }));
     });
+    histMon = { income: {}, expense: {} };
+    (histMonDocs || []).forEach(d => {
+      if (d.passThrough) return;                               // pass-through is left out, as in byCategory
+      const side = d.direction === 'income' ? 'income' : (d.direction === 'expense' ? 'expense' : null);
+      const m = Number(d.month); if (!side || !(m >= 1 && m <= 12)) return;
+      const t = mapOf(side, fieldKey(d.categoryKey)); if (t === '__misc' || t === '__ignore') return;
+      const mm = histMon[side][m] || (histMon[side][m] = {}); mm[t] = (mm[t] || 0) + (Number(d.amount) || 0);
+    });
   }
+  // Default cutoff = the last finished month of the real year; the Treasurer can move it (the select).
+  function curCutoff() {
+    const v = parseInt($('wz-cutoff').value, 10);
+    return v >= 1 && v <= 12 ? v : Math.max(1, new Date().getMonth());
+  }
+  // Budget of a line for one month (1-12) from budgets/<prevYear>, same split as expenseBudgetForMonth / incomeBudgetForMonth.
+  function prevBudgetMonth(side, key, m) {
+    const ann = Number((prevBudget[side] || {})[key]) || 0; if (!ann) return 0;
+    const sched = (prevSched[side] || {})[key];
+    if (!sched || sched.recurring !== false) return ann / 12;
+    const ms = getScheduleMonths(sched); if (!ms.length) return 0;
+    return ms.includes(m - 1) ? ann / ms.length : 0;
+  }
+  const prevBudgetThrough = (side, key, cut) => { let t = 0; for (let m = 1; m <= cut; m++) t += prevBudgetMonth(side, key, m); return t; };
+  // Rest-of-year estimate for the in-progress year, per line:
+  //  1. the same months of the year before, as recorded (live if that year is live, else historicalMonthly) - keeps
+  //     December's own size (Christmas offerings, 13th month pay); a line that had nothing in those months gets 0;
+  //  2. the year before has an annual amount for the line but no monthly record: that amount x remaining months / 12;
+  //  3. no record the year before (a new line): the line's own pace this year (actual / months counted x remaining months).
+  // Never the budget, so a line with no spending this year does not get a made-up amount.
+  function restSource(side, key, yi) {
+    const py = yi.y - 1; const pInfo = allYears.find(x => x.y === py);
+    const rest = 12 - yi.cutoff;
+    if (pInfo) {
+      let src = null;
+      if (pInfo.source === 'live' && liveMon[side][py]) src = mo => ((liveMon[side][py] || {})[mo] || {})[key] || 0;
+      else if (pInfo.source === 'hist' && histMonDocs && histMonDocs.length) src = mo => (histMon[side][mo] || {})[key] || 0;
+      let had = 0; if (src) for (let mo = 1; mo <= 12; mo++) had += Math.abs(src(mo));
+      if (had >= 0.005) { let t = 0; for (let mo = yi.cutoff + 1; mo <= 12; mo++) t += src(mo); return { amt: t, how: 'month' }; }
+      const ann = actualOf(side, key, pInfo);
+      if (Math.abs(ann) >= 0.005) return { amt: ann * rest / 12, how: 'annual' };
+    }
+    return { amt: actualOf(side, key, yi) * rest / yi.cutoff, how: 'pace' };
+  }
+  const restEstimate = (side, key, yi) => restSource(side, key, yi).amt;
 
   // ── which years, from which source ──
   function buildYears() {
@@ -2824,25 +2899,31 @@
       let source = null;
       if (lm && lm >= hm) source = 'live'; else if (h) source = 'hist'; else if (lm) source = 'live';
       if (!source) return;
-      let factor = 1, months = source === 'live' ? lm : hm, partial = months < 12;
+      let factor = 1, months = source === 'live' ? lm : hm, partial = months < 12, cutoff = 12, mode = '';
       if (source === 'live' && y === realYear) {
-        const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
-        const frac = Math.min(1, Math.max(1 / 365, (now - start) / (end - start)));
-        partial = frac < 0.999;
-        if (settings().annualize && partial) factor = 1 / frac;
-        months = Math.round(frac * 120) / 10;
+        cutoff = curCutoff(); mode = settings().curMode;
+        partial = cutoff < 12; months = cutoff;
+        if (partial && mode === 'ann') factor = 12 / cutoff;
       }
-      out.push({ y, source, months, factor, partial, isCurrent: y === realYear && source === 'live' });
+      out.push({ y, source, months, factor, partial, cutoff, mode, isCurrent: y === realYear && source === 'live' });
     });
     allYears = out;
     years = out.slice(-settings().basis);
     const cur = out.find(x => x.isCurrent && x.partial);
-    $('wz-annualize-wrap').style.display = cur ? '' : 'none';
-    if (cur) $('wz-annualize-label').textContent = `Annualize ${cur.y} (only ${cur.months} of 12 months recorded so far)`;
+    curInfo = cur || null;
+    if (cur && cur.cutoff < 12) lastLiveDate = `${cur.y}-${String(cur.cutoff).padStart(2, '0')}-${String(lastDay(cur.y, cur.cutoff)).padStart(2, '0')}`;
+    $('wz-cur-wrap').style.display = out.some(x => x.isCurrent) ? '' : 'none';
+    $('wz-cur-year').textContent = String(realYear);
   }
-  const amtFor = (side, key, yi) => yi.source === 'live'
-    ? ((liveByYear[side][yi.y] || {})[key] || 0) * yi.factor
-    : ((histByYear[side][yi.y] || {})[key] || 0);
+  // Live actual of a line in a year (through the cutoff for the in-progress year), never scaled or estimated.
+  const actualOf = (side, key, yi) => yi.source === 'live' ? ((liveByYear[side][yi.y] || {})[key] || 0) : ((histByYear[side][yi.y] || {})[key] || 0);
+  function amtFor(side, key, yi) {
+    const a = actualOf(side, key, yi);
+    if (!(yi.isCurrent && yi.partial)) return a;
+    if (yi.mode === 'ann') return a * yi.factor;
+    if (yi.mode === 'est') return a + restEstimate(side, key, yi);
+    return a;
+  }
 
   // ── per-line calculation ──
   function calc(side, key) {
@@ -2890,7 +2971,7 @@
       default: return Math.round(c.avg * f);
     }
   }
-  const yearHead = yi => `${yi.y}<span class="wz-src">${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.partial ? (yi.factor > 1 ? ' · annualized' : ` · ${yi.months} mo`) : ''}</span>`;
+  const yearHead = (yi, actualOnly) => `${yi.y}<span class="wz-src">${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.isCurrent && yi.partial ? ' · ' + esc(curLabel(yi, actualOnly)) : (yi.partial ? ` · ${yi.months} mo` : '')}</span>`;
   const deltaHtml = (p, base) => {
     if (!base) return p ? '<span class="wz-muted">new</span>' : '';
     const d = (p - base) / base * 100; if (Math.abs(d) < 0.05) return '<span class="wz-muted">0%</span>';
@@ -2952,7 +3033,7 @@
     const covered = allYears;
     if (miscLiveReady && window.GraceBooksMiscLines) {
       covered.filter(yi => yi.source === 'live').forEach(yi => {
-        const r = window.GraceBooksMiscLines.compute(yi.y);
+        const r = window.GraceBooksMiscLines.compute(yi.y, yi.isCurrent && yi.partial ? yi.cutoff : 0);
         SIDES.forEach(side => (r[side] || []).forEach(l => add(side, l.label, yi.y, l.amount, { src: 'live', months: l.months || [], entries: l.entries })));
       });
     }
@@ -3012,7 +3093,7 @@
       else if (filter !== 'all') items = items.filter(i => i.level === filter);
       html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Unbudgeted income' : '🧾 Unbudgeted spending'}</h4>`;
       if (!items.length) { html += '<div class="wz-note">Nothing to review here.</div>'; return; }
-      html += `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Item</th>${ys.map(yi => `<th class="n">${yearHead({ ...yi, factor: 1 })}</th>`).join('')}<th>Suggestion</th><th>Decision</th><th class="n">${year} amount</th><th>Saan ilalagay</th><th>Notes</th></tr></thead><tbody>`;
+      html += `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Item</th>${ys.map(yi => `<th class="n">${yearHead(yi, true)}</th>`).join('')}<th>Suggestion</th><th>Decision</th><th class="n">${year} amount</th><th>Saan ilalagay</th><th>Notes</th></tr></thead><tbody>`;
       items.forEach(it => {
         const st = miscState[it.id] || {};
         const dec = st.decision || '';
@@ -3108,11 +3189,22 @@
   }
 
   function basisNote() {
-    const parts = years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.partial ? (yi.factor > 1 ? `, ${yi.months} mo annualized` : `, ${yi.months} mo`) : ''})`);
+    const parts = years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.isCurrent && yi.partial ? ', ' + curLabel(yi) : (yi.partial ? `, ${yi.months} mo` : '')})`);
     const el = $('wz-basis-note');
     if (!years.length) { el.className = 'wz-note warn'; el.innerHTML = `No recorded years before ${year} yet - choose "Current budget + inflation" or "Manual".`; return; }
     el.className = 'wz-note';
-    el.innerHTML = `Basis for ${year}: <strong>${esc(parts.join(', '))}</strong>. Historical years are all funds as in the old statements (pass-through left out); GraceBooks years are this page's figures (Building Fund and transfers left out). Each line can use its own method and inflation - blank inflation uses the toolbar's ${esc(inflOf({}))}%.`;
+    el.innerHTML = `Basis for ${year}: <strong>${esc(parts.join(', '))}</strong>. Historical years are all funds as in the old statements (pass-through left out); GraceBooks years are this page's figures (Building Fund and transfers left out). Each line can use its own method and inflation - blank inflation uses the toolbar's ${esc(inflOf({}))}%.${curNote()}`;
+  }
+
+  // What the in-progress year's figure is made of, and where the estimate comes from.
+  function curNote() {
+    const c = curInfo; if (!c) return '';
+    const rest = monthSpan(c.cutoff + 1, 12);
+    if (c.mode === 'none') return `<br><strong>${c.y}:</strong> only ${monthSpan(1, c.cutoff)} actual is counted (entries after ${MONTHS_LONG[c.cutoff - 1]} ${lastDay(c.y, c.cutoff)} are left out); ${rest} is not included, so ${c.y} reads low.`;
+    if (c.mode === 'ann') return `<br><strong>${c.y}:</strong> ${monthSpan(1, c.cutoff)} actual scaled up evenly to 12 months (does not know that ${rest} is usually different).`;
+    const py = c.y - 1, pInfo = allYears.find(x => x.y === py);
+    const haveMon = pInfo && ((pInfo.source === 'live' && liveMon.income[py]) || (pInfo.source === 'hist' && histMonDocs && histMonDocs.length));
+    return `<br><strong>${c.y}:</strong> ${monthSpan(1, c.cutoff)} actual (entries after ${MONTHS_LONG[c.cutoff - 1]} ${lastDay(c.y, c.cutoff)} are left out) + ${rest} estimated per line from ${haveMon ? `${rest} ${py} (${pInfo.source === 'live' ? 'GraceBooks' : 'historical monthly records'})` : `${py}'s yearly amount (no monthly ${py} records found)`}; a line with no ${py} record follows its own ${c.y} pace.`;
   }
 
   function renderActive() {
@@ -3143,7 +3235,15 @@
     const histP = db.collection('historicalAnnual').get().then(s => { histOk = true; const o = {}; s.docs.forEach(d => { const x = d.data(); if (Number(x.year)) o[Number(x.year)] = x; }); return o; })
       .catch(e => { console.warn('historicalAnnual', e && e.message); histOk = false; return {}; });
     const miscP = window.GraceBooksMiscLines ? window.GraceBooksMiscLines.ready().catch(() => false) : Promise.resolve(false);
-    const [h, pb, map, draft, miscOk, descDoc] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP, getDoc('settings', 'budgetLineDescriptions')]);
+    const realY = new Date().getFullYear();
+    // The year before the in-progress year, month by month (only for the rest-of-year estimate); a failed read = none.
+    const monP = realY < year ? db.collection('historicalMonthly').where('year', '==', realY - 1).get().then(s => s.docs.map(d => d.data())).catch(e => { console.warn('historicalMonthly', e && e.message); return null; }) : Promise.resolve(null);
+    const [h, pb, map, draft, miscOk, descDoc, monDocs] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP, getDoc('settings', 'budgetLineDescriptions'), monP]);
+    histMonDocs = monDocs;
+    prevSched = { income: (pb && pb.incomeSchedule) || {}, expense: (pb && pb.expenseSchedule) || {} };
+    $('wz-cutoff').innerHTML = MONTHS_LONG.map((n, i) => `<option value="${i + 1}">${n} ${lastDay(realY, i + 1)}</option>`).join('');
+    $('wz-cutoff').value = String(Math.max(1, new Date().getMonth()));
+    $('wz-curmode').value = 'est';
     descState = { income: {}, expense: {} };
     ((descDoc && descDoc.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.key) descState[i.side][i.key] = String(i.description || ''); });
     descSaved = { income: { ...descState.income }, expense: { ...descState.expense } };
@@ -3155,7 +3255,10 @@
     if (draft) {
       if (draft.basisYears) $('wz-basis').value = String(draft.basisYears);
       if (Number.isFinite(Number(draft.inflation))) $('wz-infl').value = String(draft.inflation);
-      if (typeof draft.annualize === 'boolean') $('wz-annualize').checked = draft.annualize;
+      if (['est', 'ann', 'none'].includes(draft.curMode)) $('wz-curmode').value = draft.curMode;
+      else if (draft.annualize === false) $('wz-curmode').value = 'none';
+      // A saved cutoff is kept only while that year is still the one in progress (next year it means nothing).
+      if (Number(draft.curYear) === realY && draft.curCutoff >= 1 && draft.curCutoff <= 12) $('wz-cutoff').value = String(draft.curCutoff);
       (draft.lines || []).forEach(l => { if (l && SIDES.includes(l.side) && l.key) lineState[l.side][l.key] = { method: METHODS.some(m => m.id === l.method) ? l.method : 'avg_inf', infl: l.infl ?? null, amount: l.amount ?? null, note: l.note || '', confirm: !!l.confirm }; });
       (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '' }; });
       draftMeta = draft;
@@ -3176,7 +3279,8 @@
       const it = miscItems.find(i => i.id === id);
       return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
     });
-    return { year, basisYears: settings().basis, inflation: Number.isFinite(settings().infl) ? settings().infl : 0, annualize: settings().annualize,
+    return { year, basisYears: settings().basis, inflation: Number.isFinite(settings().infl) ? settings().infl : 0,
+      curYear: new Date().getFullYear(), curCutoff: settings().cutoff, curMode: settings().curMode,
       lines: linesOut, misc: miscOut, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' }, ...(extra || {}) };
   }
   function mapPayload() {
@@ -3274,10 +3378,15 @@
   }
   // Prior-year budget vs actual (the basis the Finance Committee reviews): the prior year's own budget against what was
   // actually recorded, never annualized.
+  // For a year still in progress, the budget it is compared with is only the budget of the months counted (Jan..cutoff, by
+  // each line's schedule) - comparing 11 months of actual with a 12-month budget makes everything look short. `full` is the
+  // expected full year (actual + rest-of-year estimate, as the basis uses it); null when the year is complete or left as is.
   function priorBva(side, key) {
     const yi = allYears.find(x => x.y === prevYear);
-    const actual = !yi ? null : (yi.source === 'live' ? ((liveByYear[side][prevYear] || {})[key] || 0) : ((histByYear[side][prevYear] || {})[key] || 0));
-    return { budget: Number((prevBudget[side] || {})[key]) || 0, actual };
+    const budget = Number((prevBudget[side] || {})[key]) || 0;
+    if (!yi) return { budget, actual: null, budgetCmp: budget, full: null };
+    const part = yi.isCurrent && yi.partial;
+    return { budget, actual: actualOf(side, key, yi), budgetCmp: part ? prevBudgetThrough(side, key, yi.cutoff) : budget, full: part && yi.mode !== 'none' ? amtFor(side, key, yi) : null };
   }
 
   // ── proposal document for the Finance Committee (print / Report Archive) ──
@@ -3310,7 +3419,14 @@
     const ti = sum(res.income), te = sum(res.expense), net = ti - te;
     const realYear = new Date().getFullYear();
     const prevInfo = allYears.find(x => x.y === prevYear);
-    const soFar = prevInfo && prevInfo.source === 'live' && prevInfo.partial ? ' so far' : '';
+    const part = !!(prevInfo && prevInfo.isCurrent && prevInfo.partial);
+    const span = part ? monthSpan(1, prevInfo.cutoff) : '';
+    const restSpan = part ? monthSpan(prevInfo.cutoff + 1, 12) : '';
+    const hasFull = part && prevInfo.mode !== 'none';
+    const cutDate = part ? `${MONTHS_LONG[prevInfo.cutoff - 1]} ${lastDay(prevYear, prevInfo.cutoff)}, ${prevYear}` : '';
+    const soFar = part ? ` ${span}` : '';
+    const fullLab = `${prevYear} expected`;
+    const fullHow = !hasFull ? '' : (prevInfo.mode === 'ann' ? `${span} actual scaled up evenly to a full year` : `${span} actual + ${restSpan} estimate`);
     const chg = (p, b) => b ? `${p >= b ? '+' : ''}${((p - b) / b * 100).toFixed(1)}%` : (p ? 'new' : '–');
     const signPeso = v => `${v >= 0 ? '+' : '-'}${peso(Math.abs(v))}`;
     const mainKey = k => k.includes(' - ') ? mainOf(k) : k;
@@ -3319,19 +3435,19 @@
       const out = [];
       lines(side).concat(newKeys[side]).forEach(k => {
         const m = mainKey(k); let g = out.find(x => x.m === m);
-        if (!g) out.push(g = { m, keys: [], budget: 0, actual: 0, prop: 0, notes: [] });
+        if (!g) out.push(g = { m, keys: [], budget: 0, actual: 0, prop: 0, cmp: 0, full: 0, notes: [] });
         g.keys.push(k);
         const isNew = newKeys[side].includes(k);
-        const r = isNew ? { budget: 0, actual: 0 } : priorBva(side, k);
-        g.budget += r.budget; g.actual += r.actual || 0; g.prop += res[side][k] || 0;
+        const r = isNew ? { budget: 0, actual: 0, budgetCmp: 0, full: 0 } : priorBva(side, k);
+        g.budget += r.budget; g.actual += r.actual || 0; g.prop += res[side][k] || 0; g.cmp += r.budgetCmp || 0; g.full += r.full || 0;
       });
       return out;
     };
     const G = { income: groupsOf('income'), expense: groupsOf('expense') };
-    const tot = side => G[side].reduce((t, g) => ({ budget: t.budget + g.budget, actual: t.actual + g.actual, prop: t.prop + g.prop }), { budget: 0, actual: 0, prop: 0 });
+    const tot = side => G[side].reduce((t, g) => ({ budget: t.budget + g.budget, actual: t.actual + g.actual, prop: t.prop + g.prop, cmp: t.cmp + g.cmp, full: t.full + g.full }), { budget: 0, actual: 0, prop: 0, cmp: 0, full: 0 });
     const T = { income: tot('income'), expense: tot('expense') };
     const bars = (vals, max) => `<div class="bars">${vals.map(([cls, v, lab]) => `<div class="bar-row"><span class="bar-lab">${lab}</span><span class="bar-track"><span class="bar ${cls}" style="width:${max > 0 ? Math.max(0.5, Math.abs(v) / max * 100).toFixed(1) : 0}%"></span></span><span class="bar-val">${peso(v)}</span></div>`).join('')}</div>`;
-    const legend = `<div class="legend"><span><i class="bar b-bud"></i>${prevYear} budget</span><span><i class="bar b-act"></i>${prevYear} actual${soFar}</span><span><i class="bar b-prop"></i>${year} proposed</span></div>`;
+    const legend = `<div class="legend"><span><i class="bar b-bud"></i>${prevYear} budget</span><span><i class="bar b-act"></i>${hasFull ? `${fullLab} (${fullHow})` : `${prevYear} actual${soFar}`}</span><span><i class="bar b-prop"></i>${year} proposed</span></div>`;
     // what changed the most (by pesos, vs the prior year's budget), with the Treasurer's notes
     const changes = side => lines(side).concat(newKeys[side]).map(k => {
       const isNew = newKeys[side].includes(k); const st = isNew ? null : stateOf(side, k);
@@ -3381,13 +3497,15 @@
     pts.push(`We expect to receive <b>${peso(ti)}</b> in ${year}${incCh === null ? '' : ` - ${incCh >= 0 ? 'up' : 'down'} ${Math.abs(incCh).toFixed(1)}% from this year's budget of ${peso(T.income.budget)}`}.`);
     pts.push(`We plan to spend <b>${peso(te)}</b>${expCh === null ? '' : ` - ${expCh >= 0 ? 'up' : 'down'} ${Math.abs(expCh).toFixed(1)}% from this year's budget of ${peso(T.expense.budget)}`}.`);
     pts.push(net >= 0 ? `That leaves an expected <b class="good">surplus of ${peso(net)}</b> (more coming in than going out).` : `That leaves an expected <b class="bad">shortfall of ${peso(-net)}</b> (more going out than coming in) - the Committee may want to adjust some lines.`);
-    if (prevInfo && T.income.budget) pts.push(`How ${prevYear} went${soFar}: we received ${(T.income.actual / T.income.budget * 100).toFixed(0)}% of the income we budgeted and spent ${T.expense.budget ? (T.expense.actual / T.expense.budget * 100).toFixed(0) : '–'}% of the spending budget (page 4).`);
+    if (prevInfo && T.income.cmp) pts.push(part
+      ? `How ${prevYear} went (${span}, finalized): we received ${(T.income.actual / T.income.cmp * 100).toFixed(0)}% of the income budgeted for those months and spent ${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'}% of their spending budget${hasFull ? `; for the whole year we expect about ${peso(T.income.full)} in and ${peso(T.expense.full)} out` : ''} (page 4).`
+      : `How ${prevYear} went: we received ${(T.income.actual / T.income.cmp * 100).toFixed(0)}% of the income we budgeted and spent ${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'}% of the spending budget (page 4).`);
     const bigExp = changes('expense').filter(x => x.d > 0).slice(0, 3);
     if (bigExp.length) pts.push(`Biggest spending increases: ${bigExp.map(x => `${esc(x.k)} (${signPeso(x.d)})`).join(', ')}.`);
     if (conf.length) pts.push(`<b>${conf.length}</b> line${conf.length === 1 ? ' is' : 's are'} still waiting for figures from the District / Annual Conference (page 5).`);
     if (incl.length || watch.length || open.length) pts.push(`Unbudgeted items from past years: ${incl.length} proposed to be included, ${watch.length} to watch${open.length ? `, ${open.length} still to decide` : ''} (page 5).`);
     h += `<div class="page first"><h2>${year} budget at a glance</h2><div class="sub">Draft budget for January - December ${year}</div>
-      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.</div>
+      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (finalized through ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from ${restSpan} ${prevYear - 1}`) : ''}. The figures will be updated after the ${restSpan} close, before the budget is final.` : ''}</div>
       <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti)}</span><span class="small">${prevYear} budget ${peso(T.income.budget)}</span></div>
       <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${prevYear} budget ${peso(T.expense.budget)}</span></div>
       <div class="card" style="border-top-color:${net >= 0 ? '#1e8449' : '#c0392b'}">${net >= 0 ? 'Expected surplus' : 'Expected shortfall'}<span class="big ${net >= 0 ? 'good' : 'bad'}">${peso(Math.abs(net))}</span><span class="small">coming in minus going out</span></div></div>
@@ -3397,7 +3515,7 @@
 
     // ── Pages 2-3: income / expenses by main category ──
     const sidePage = (side, num, title, lead) => {
-      const max = Math.max(1, ...G[side].map(g => Math.max(g.budget, g.actual, g.prop)));
+      const max = Math.max(1, ...G[side].map(g => Math.max(g.budget, g.actual, g.prop, g.full)));
       let x = `<div class="page"><h2>${num}. ${title}</h2><div class="sub">${lead}</div>${legend}`;
       G[side].forEach(g => {
         const how = g.keys.map(k => {
@@ -3407,28 +3525,32 @@
           return `<li><b>${esc(label)}</b> ${peso(res[side][k] || 0)} - ${isNew ? 'new line, added after reviewing past unbudgeted spending' : esc(plainMethod(st, c))}${st && st.note ? `. <i>${esc(st.note)}</i>` : ''}${st && st.confirm ? ' <span class="pill p-under">waiting for District / Conference</span>' : ''}</li>`;
         }).join('');
         x += `<div class="grp"><div class="grp-h"><span>${esc(g.m)}</span><span>${peso(g.prop)} <span class="chg">(${chg(g.prop, g.budget)} vs ${prevYear} budget)</span></span></div>
-          ${bars([['b-bud', g.budget, `${prevYear} budget`], ['b-act', g.actual, `${prevYear} actual${soFar}`], ['b-prop', g.prop, `${year} proposed`]], max)}
+          ${bars([['b-bud', g.budget, `${prevYear} budget`], ['b-act', hasFull ? g.full : g.actual, hasFull ? fullLab : `${prevYear} actual${soFar}`], ['b-prop', g.prop, `${year} proposed`]], max)}
           <ul class="how">${how}</ul></div>`;
       });
       x += `<div class="grp"><div class="grp-h"><span>TOTAL</span><span>${peso(T[side].prop)} <span class="chg">(${chg(T[side].prop, T[side].budget)} vs ${prevYear} budget)</span></span></div></div></div>`;
       return x;
     };
-    h += sidePage('income', 2, 'Where the money comes from', `Each group shows this year's budget, what actually came in${soFar}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
-    h += sidePage('expense', 3, 'Where the money goes', `Each group shows this year's budget, what was actually spent${soFar}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
+    h += sidePage('income', 2, 'Where the money comes from', `Each group shows this year's budget, ${hasFull ? `what we expect to come in for the whole of ${prevYear} (${fullHow})` : `what actually came in${soFar}`}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
+    h += sidePage('expense', 3, 'Where the money goes', `Each group shows this year's budget, ${hasFull ? `what we expect to spend for the whole of ${prevYear} (${fullHow})` : `what was actually spent${soFar}`}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
 
     // ── Page 4: how the prior year went (main categories, plain status) ──
-    h += `<div class="page"><h2>4. How ${prevYear} went - budget vs actual</h2><div class="sub">${prevInfo ? `What we planned for ${prevYear} and what actually happened${soFar ? ` (recorded through ${esc(lastLiveDate || 'today')}; the year is not finished)` : ''}. This is the starting point for the ${year} amounts.` : `No ${prevYear} records yet.`}</div>`;
+    h += `<div class="page"><h2>4. How ${prevYear} went - budget vs actual</h2><div class="sub">${!prevInfo ? `No ${prevYear} records yet.` : part
+      ? `What we planned for ${span} ${prevYear} and what actually happened in those months (finalized through ${esc(cutDate)}). Each line's budget counts only the months ${span}, so the comparison is fair.${hasFull ? ` ${restSpan} is still being recorded: the last columns show the full-year budget and what we expect for the whole year (${esc(fullHow)}).` : ''} This is the starting point for the ${year} amounts.`
+      : `What we planned for ${prevYear} and what actually happened. This is the starting point for the ${year} amounts.`}</div>`;
     if (prevInfo) SIDES.forEach(side => {
       const isInc = side === 'income';
-      const status = g => { if (!g.budget) return g.actual ? '<span class="pill">not in the budget</span>' : ''; const u = g.actual / g.budget * 100;
+      const status = g => { if (!g.cmp) return g.actual ? '<span class="pill">not in the budget</span>' : ''; const u = g.actual / g.cmp * 100;
         return isInc ? (u >= 100 ? '<span class="pill p-ok">reached the target</span>' : u >= 90 ? '<span class="pill p-ok">almost reached</span>' : '<span class="pill p-under">below the target</span>')
                      : (u > 100 ? '<span class="pill p-over">spent more than budgeted</span>' : u >= 75 ? '<span class="pill p-ok">within the budget</span>' : '<span class="pill p-under">spent much less</span>'); };
-      h += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table><thead><tr><th>Group</th><th class="n">Budget</th><th class="n">Actual${soFar}</th><th class="n">${isInc ? 'Received' : 'Used'}</th><th>What it means</th></tr></thead><tbody>
-        ${G[side].filter(g => g.budget || g.actual).map(g => `<tr><td>${esc(g.m)}</td><td class="n">${g.budget ? peso(g.budget) : '–'}</td><td class="n">${peso(g.actual)}</td><td class="n">${g.budget ? (g.actual / g.budget * 100).toFixed(0) + '%' : '–'}</td><td>${status(g)}</td></tr>`).join('')}
-        <tr class="tot"><td>TOTAL</td><td class="n">${peso(T[side].budget)}</td><td class="n">${peso(T[side].actual)}</td><td class="n">${T[side].budget ? (T[side].actual / T[side].budget * 100).toFixed(0) + '%' : '–'}</td><td></td></tr></tbody></table>`;
+      const extraH = part ? `<th class="n">Full-year budget</th>${hasFull ? `<th class="n">Expected full year</th>` : ''}` : '';
+      const extra = g => part ? `<td class="n">${g.budget ? peso(g.budget) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}` : '';
+      h += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table><thead><tr><th>Group</th><th class="n">Budget${soFar}</th><th class="n">Actual${soFar}</th><th class="n">${isInc ? 'Received' : 'Used'}</th><th>What it means</th>${extraH}</tr></thead><tbody>
+        ${G[side].filter(g => g.budget || g.actual || g.cmp).map(g => `<tr><td>${esc(g.m)}</td><td class="n">${g.cmp ? peso(g.cmp) : '–'}</td><td class="n">${peso(g.actual)}</td><td class="n">${g.cmp ? (g.actual / g.cmp * 100).toFixed(0) + '%' : '–'}</td><td>${status(g)}</td>${extra(g)}</tr>`).join('')}
+        <tr class="tot"><td>TOTAL</td><td class="n">${peso(T[side].cmp)}</td><td class="n">${peso(T[side].actual)}</td><td class="n">${T[side].cmp ? (T[side].actual / T[side].cmp * 100).toFixed(0) + '%' : '–'}</td><td></td>${extra(T[side])}</tr></tbody></table>`;
     });
     const mi = miscItems.filter(i => Math.abs(i.byYear[prevYear] || 0) >= 0.005);
-    if (mi.length) h += `<p class="note">Not in the ${prevYear} budget but still received or spent (Miscellaneous): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])}`).join('; ')}. See page 5 for whether they will happen again.</p>`;
+    if (mi.length) h += `<p class="note">Not in the ${prevYear} budget but still received or spent (Miscellaneous${soFar}): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])}`).join('; ')}. See page 5 for whether they will happen again.</p>`;
     h += `<p class="note">Line-by-line figures are in Appendix B.</p></div>`;
 
     // ── Page 5: decisions ──
@@ -3448,7 +3570,7 @@
 
     // ── Appendix A: detailed lines ──
     const last = years[years.length - 1];
-    const yh = years.map(yi => `<th class="n">${yi.y}${yi.source === 'live' ? '' : '*'}${yi.partial && yi.factor > 1 ? '†' : ''}</th>`).join('');
+    const yh = years.map(yi => `<th class="n">${yi.y}${yi.source === 'live' ? '' : '*'}${yi.isCurrent && yi.partial && yi.mode !== 'none' ? '†' : ''}</th>`).join('');
     h += `<div class="appx"><h2>Appendix A. Detailed lines</h2><div class="sub">Every budget line with its past amounts and how the ${year} amount was computed.</div>`;
     SIDES.forEach(side => {
       const title = side === 'income' ? 'Income' : 'Expenses';
@@ -3471,14 +3593,16 @@
     h += '</div>';
 
     // ── Appendix B: prior-year budget vs actual per line ──
-    h += `<div class="appx"><h2>Appendix B. ${prevYear} budget vs actual, line by line</h2><div class="sub">${soFar ? `Actual recorded through ${esc(lastLiveDate || 'today')}.` : ''}</div>`;
+    h += `<div class="appx"><h2>Appendix B. ${prevYear} budget vs actual, line by line</h2><div class="sub">${part ? `Budget and actual for ${span} ${prevYear} only (finalized through ${esc(cutDate)}); the budget counts each line's own months.${hasFull ? ` Last columns: full-year budget and expected full year (${esc(fullHow)}).` : ''}` : ''}</div>`;
     if (!prevInfo) h += `<p class="note">No ${prevYear} records yet.</p>`;
     else SIDES.forEach(side => {
-      const isInc = side === 'income'; let tb = 0, ta = 0;
-      const rows = lines(side).map(k => { const r = priorBva(side, k); if (!r.budget && !r.actual) return ''; tb += r.budget; ta += r.actual;
-        const used = r.budget ? r.actual / r.budget * 100 : null;
-        return `<tr${(!isInc && used > 100) || (isInc && used !== null && used < 90) ? ' class="flag"' : ''}><td>${esc(k)}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${peso(r.actual)}</td><td class="n">${signPeso(r.actual - r.budget)}</td><td class="n">${used === null ? '–' : used.toFixed(1) + '%'}</td></tr>`; }).join('');
-      h += `<h3>${isInc ? 'Income' : 'Expenses'}</h3><table><thead><tr><th>Line</th><th class="n">Budget</th><th class="n">Actual</th><th class="n">Difference</th><th class="n">${isInc ? '% received' : '% used'}</th></tr></thead><tbody>${rows}<tr class="tot"><td>TOTAL</td><td class="n">${peso(tb)}</td><td class="n">${peso(ta)}</td><td class="n">${signPeso(ta - tb)}</td><td class="n">${tb ? (ta / tb * 100).toFixed(1) + '%' : '–'}</td></tr></tbody></table>`;
+      const isInc = side === 'income'; let tb = 0, ta = 0, tf = 0, tfb = 0;
+      const xh = part ? `<th class="n">Full-year budget</th>${hasFull ? '<th class="n">Expected full year</th>' : ''}` : '';
+      const xc = (b, f) => part ? `<td class="n">${b ? peso(b) : '–'}</td>${hasFull ? `<td class="n">${peso(f)}</td>` : ''}` : '';
+      const rows = lines(side).map(k => { const r = priorBva(side, k); if (!r.budget && !r.actual && !r.budgetCmp) return ''; tb += r.budgetCmp; ta += r.actual; tf += r.full || 0; tfb += r.budget;
+        const used = r.budgetCmp ? r.actual / r.budgetCmp * 100 : null;
+        return `<tr${(!isInc && used > 100) || (isInc && used !== null && used < 90) ? ' class="flag"' : ''}><td>${esc(k)}</td><td class="n">${r.budgetCmp ? peso(r.budgetCmp) : '–'}</td><td class="n">${peso(r.actual)}</td><td class="n">${signPeso(r.actual - r.budgetCmp)}</td><td class="n">${used === null ? '–' : used.toFixed(1) + '%'}</td>${xc(r.budget, r.full)}</tr>`; }).join('');
+      h += `<h3>${isInc ? 'Income' : 'Expenses'}</h3><table><thead><tr><th>Line</th><th class="n">Budget${soFar}</th><th class="n">Actual${soFar}</th><th class="n">Difference</th><th class="n">${isInc ? '% received' : '% used'}</th>${xh}</tr></thead><tbody>${rows}<tr class="tot"><td>TOTAL</td><td class="n">${peso(tb)}</td><td class="n">${peso(ta)}</td><td class="n">${signPeso(ta - tb)}</td><td class="n">${tb ? (ta / tb * 100).toFixed(1) + '%' : '–'}</td>${xc(tfb, tf)}</tr></tbody></table>`;
     });
     h += '</div>';
 
@@ -3488,9 +3612,9 @@
 
     // ── Appendix D: how the numbers were computed ──
     h += `<div class="appx"><h2>Appendix D. How the numbers were computed</h2><ul class="points">
-      <li><b>Past years used:</b> ${years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks records' : 'historical records*'}${yi.partial && yi.factor > 1 ? `, scaled up from ${yi.months} months to a full year†` : ''})`).join(', ') || 'none'}.</li>
+      <li><b>Past years used:</b> ${years.map(yi => `${yi.y} (${yi.source === 'live' ? 'GraceBooks records' : 'historical records*'}${yi.isCurrent && yi.partial ? `, ${esc(curLabel(yi))}${yi.mode !== 'none' ? '†' : ''}` : ''})`).join(', ') || 'none'}.</li>
       <li>* <b>Historical records</b> are the figures from the church's signed statements before GraceBooks (all funds; money collected only to be passed on is left out).</li>
-      <li>† <b>Scaled up:</b> ${realYear} is not finished, so its amounts were scaled up to a full year when used as a basis. The "${prevYear} actual" columns on pages 2-4 are NOT scaled - they show what was recorded so far.</li>
+      ${part ? `<li>† <b>${prevYear} is not finished.</b> Only entries through ${esc(cutDate)} are counted as actual (entries keyed in after that date are left out until the month is closed). ${prevInfo.mode === 'est' ? `For the full-year figure, ${restSpan} of each line is estimated from the same months of ${prevYear - 1}, because ${restSpan} is often different from other months (Christmas offerings, 13th month pay). A line with no ${prevYear - 1} record follows its own ${span} ${prevYear} pace.` : prevInfo.mode === 'ann' ? `For the full-year figure, the ${span} actual is scaled up evenly to 12 months.` : `${restSpan} is not included.`} On page 4 and Appendix B, the actual is compared with the budget for ${span} only.</li>` : ''}
       <li><b>Average + inflation:</b> the average of the past years, plus a percentage for expected price increases (default ${esc(inflOf({}))}%).</li>
       <li><b>Growth (geometric / CAGR):</b> the steady yearly growth rate that takes the first year's amount to the last year's amount. Good for giving that grows steadily, like tithes.</li>
       <li><b>Growth (arithmetic mean):</b> the simple average of each year's % change. Close to the geometric rate when growth is steady; higher when some years jumped.</li>
@@ -3572,7 +3696,7 @@
     });
     modal.addEventListener('change', e => {
       const t = e.target;
-      if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-annualize') { markDirty(); recomputeAll(); return; }
+      if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-cutoff' || t.id === 'wz-curmode') { markDirty(); recomputeAll(); return; }
       if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
       if (t.closest('#wz-pane-income, #wz-pane-expense')) onLineInput(e);
       else if (t.closest('#wz-pane-misc')) onMiscInput(e);
