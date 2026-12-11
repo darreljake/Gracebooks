@@ -238,7 +238,11 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     }
     .col-desc { width: 60%; color: #111; }
     .col-sub  { width: 20%; text-align: right; padding-right: 12px; color: var(--gray); }
-    .col-main { width: 20%; text-align: right; font-weight: 600; }
+    .col-main { width: 20%; text-align: right; font-weight: 400; }
+    /* Only a main category's total is bold; its sub-lines are regular weight
+       so the total stands out (owner request). Totals rows (.bold-row,
+       .subtotal-row, .total-row) stay bold on their own. */
+    .main-cat-row td { font-weight: 700; }
     .indent-1 { padding-left: 18px !important; font-weight: 600; }
     .indent-2 { padding-left: 36px !important; color: #111; font-size: 12px; }
     .indent-3 { padding-left: 54px !important; color: #222; font-size: 11.5px; }
@@ -347,11 +351,16 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       .report-page { box-shadow: none; border-radius: 0; padding: 0; margin: 0; }
       .report-page::before { display: none; }
       .siksik-container { max-width: 100% !important; }
+      /* Same column sizing as laptop screens: figures shrink-wrap, the
+         description takes the rest, so names stay on one line on paper too. */
+      .fs-table .col-desc, .fs-table.has-budget .col-desc { width: auto; }
+      .fs-table .col-sub, .fs-table .col-main, .fs-table .col-budget, .fs-table .col-pct,
+      .fs-table.has-budget .col-sub, .fs-table.has-budget .col-main { width: 1%; white-space: nowrap; padding-left: 12px; }
 
       /* ── Page-break rules ── */
       /* Never break immediately after a section header or bold category row */
       .section-header   { break-after: avoid; page-break-after: avoid; }
-      .bold-row         { break-after: avoid; page-break-after: avoid; }
+      .bold-row, .main-cat-row { break-after: avoid; page-break-after: avoid; }
       /* Never orphan a sub-row from its parent category */
       .fs-table tr      { break-inside: avoid; page-break-inside: avoid; }
       /* Keep signature block together on one page */
@@ -397,6 +406,28 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       .siksik-container:has(.fs-table.has-budget) { max-width: 640px; }
       .col-sub, .col-main, .col-budget, .col-pct,
       .obligation-table td.ob-num, .rpeso { white-space: nowrap; }
+    }
+    /* Laptop/desktop screens: use the paper's full width and let the amount
+       columns shrink-wrap their (nowrap) figures, so the description column
+       gets everything left and an account name stays on ONE line - a name
+       wrapping to two lines pushed its figures out of line with the rows
+       around them (owner request). A faint row highlight on hover helps
+       follow a line across to its figures. Phones (<=600px) keep their own
+       auto-fit layout below; print gets the same column sizing further down. */
+    @media screen and (min-width: 601px) {
+      .siksik-container, .siksik-container:has(.fs-table.has-budget) { max-width: none; }
+      .fs-table .col-desc, .fs-table.has-budget .col-desc { width: auto; }
+      .fs-table .col-sub, .fs-table .col-main, .fs-table .col-budget, .fs-table .col-pct,
+      .fs-table.has-budget .col-sub, .fs-table.has-budget .col-main { width: 1%; padding-left: 14px; }
+      .fs-table tr:not(.section-header):not(.spacer-row):hover > td { background: #fbf6f6; }
+    }
+    /* A laptop is wide enough for a wider "paper": widen it and keep every
+       description on one line. The container scrolls sideways rather than
+       spilling if a very long name ever does not fit. */
+    @media screen and (min-width: 1000px) {
+      body:not(.report-fullscreen) .report-wrapper { max-width: 1100px; }
+      .fs-table td.col-desc:not([colspan]) { white-space: nowrap; }
+      .siksik-container { overflow-x: auto; }
     }
     @media screen and (max-width: 600px) {
       .topbar { position: static; flex-wrap: wrap; padding: 8px 12px; gap: 6px 10px; }
@@ -856,6 +887,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   let reviewExpGroups = null; // set by buildExpGroups(fExp) each render; entries kept per sub-line
   let reviewIncLineEntries = {}; // 'inc|main|subKey' -> income docs for that displayed line
   let reviewExpLineEntries = {}; // 'exp|main|subCategory' -> expense docs for that displayed line
+  let reviewWithholdingsThrough = null; // review mode: period end used by the 'Payroll withholdings held' line, for its breakdown panel
   let reviewRestrictedEntries = {}; // 'rst|accountId' -> {name, income, expense, transferIn, transferOut} for that restricted account
   let reviewLiquidationMap = new Map();
   let reviewCountSheetMap = new Map();
@@ -1911,6 +1943,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     }
     const outstandingWithholdingsBeforePeriod = outstandingWithholdingsThrough(dayBeforeStart);
     const outstandingWithholdingsAtEnd = outstandingWithholdingsThrough(periodEndDate);
+    if (reviewMode) reviewWithholdingsThrough = periodEndDate;
     const buildingHeldBeforePeriod = buildingFundHeldInGfThrough(dayBeforeStart);
     const buildingHeldAtEnd = buildingFundHeldInGfThrough(periodEndDate);
     const begBal = sumIds(beginningAccountBalances, gfIds) - outstandingWithholdingsBeforePeriod - buildingHeldBeforePeriod;
@@ -2414,7 +2447,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
       const isMisc = main === MISC_MAIN || main === PT_INC_MAIN; // pass-through lines are labelled and shown without a budget like Miscellaneous
       incRows += `
-        <tr>
+        <tr class="main-cat-row">
           <td class="col-desc indent-1" style="font-weight:bold;">${escapeHtml(main)}</td>
           <td class="col-sub"></td>
           <td class="col-main">₱ ${fmt(g.t)}</td>
@@ -2472,7 +2505,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <tr${incReviewAttrs}>
             <td class="col-desc indent-2">${escapeHtml(subLabel)}${entryCountHtml}${incReviewClip}</td>
             <td class="col-sub"></td>
-            <td class="col-main" style="font-weight:600;">₱ ${fmt(g.s[subKey].t)}</td>
+            <td class="col-main">₱ ${fmt(g.s[subKey].t)}</td>
             ${budgetCellsHtml(isMisc ? 0 : (incBudgetSubTotals[main] || {})[subLabel], incActualForSub(ytdIncGroups, main, subLabel), false, isMisc)}
           </tr>`;
 
@@ -2664,7 +2697,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       const g = expGroups[main];
       const isMiscExp = main === MISC_MAIN || main === PT_EXP_MAIN; // pass-through lines: no budget, labelled like Miscellaneous
       expRows += `
-        <tr>
+        <tr class="main-cat-row">
           <td class="col-desc indent-1" style="font-weight: bold;">${escapeHtml(main)}</td>
           <td class="col-sub"></td>
           <td class="col-main">₱ ${fmt(g.total)}</td>
@@ -2738,7 +2771,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <tr${expReviewAttrs}>
             <td class="col-desc indent-2">${escapeHtml(group.subCategory)}${entryCountHtml}${expReviewClip}</td>
             <td class="col-sub"></td>
-            <td class="col-main" style="font-weight:600;">₱ ${fmt(group.total)}</td>
+            <td class="col-main">₱ ${fmt(group.total)}</td>
             ${budgetCellsHtml(isMiscExp ? 0 : (expBudgetSubTotals[main] || {})[group.subCategory], expActualForSubCategory(ytdExpGroups, main, group.subCategory), true, isMiscExp)}
           </tr>`;
 
@@ -2809,8 +2842,8 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
     const reconcileLineHtml = Math.abs(outstandingWithholdingsAtEnd) >= 0.01
       ? `
-        <tr class="reconcile-row">
-          <td class="col-desc">Payroll withholdings held for remittance (cumulative)</td>
+        <tr class="reconcile-row"${reviewMode ? ` data-rk="wh|end" onclick="toggleReviewPanel(this)" style="cursor:pointer;"` : ''}>
+          <td class="col-desc">Payroll withholdings held for remittance (cumulative)${reviewMode ? ' <span class="review-only review-clip" data-export-skip="1">📎 breakdown</span>' : ''}</td>
           <td class="col-sub"></td>
           <td class="col-main">₱ ${fmt(outstandingWithholdingsAtEnd)}</td>
           ${emptyBudgetCells}
@@ -3921,7 +3954,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     try {
       await ensureReviewSupportData();
       const [type] = rk.split('|');
-      const html = type === 'exp' ? buildExpensePanelHtml(rk) : (type === 'rst' ? buildRestrictedPanelHtml(rk) : buildIncomePanelHtml(rk));
+      const html = type === 'wh' ? buildWithholdingsPanelHtml() : (type === 'exp' ? buildExpensePanelHtml(rk) : (type === 'rst' ? buildRestrictedPanelHtml(rk) : buildIncomePanelHtml(rk)));
       const cell = panelRow.querySelector('td > div');
       if (cell) cell.innerHTML = html;
     } catch (error) {
@@ -4051,6 +4084,69 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     return `<div data-rk="${escapeAttr(rk)}">` + entries.map(e => renderExpenseEntryHtml(e)).join('') + `</div>`;
   }
 
+  // Review mode only: what makes up "Payroll withholdings held for
+  // remittance". Same pools and rule as outstandingWithholdingsThrough()
+  // (General Fund payroll, not benefits: gross - net pay is withheld; a
+  // 'deduction-payment' expense is a remittance) - keep the two in step. Per
+  // payroll month and per kind, so the Treasurer can see which month/kind
+  // was never recorded as remitted, and which withholdings come from payroll
+  // dated after today (generated ahead, not yet paid).
+  function buildWithholdingsPanelHtml() {
+    const through = reviewWithholdingsThrough;
+    if (!through) return '<div class="muted">No data.</div>';
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const KINDS = ['Workers Tithe', 'SSS', 'BOP', 'Decker', 'Other'];
+    const months = {};
+    const row = m => (months[m] = months[m] || { w: {}, r: {}, future: 0, unsplit: 0, notes: [] });
+    const kindOf = k => { const t = String(k || '').toLowerCase(); if (t.includes('tithe')) return 'Workers Tithe'; if (t.includes('sss') || t.includes('philhealth')) return 'SSS'; if (t.includes('bop')) return 'BOP'; if (t.includes('decker')) return 'Decker'; return 'Other'; };
+    let totW = 0, totR = 0, totFuture = 0;
+    allExpenseData.forEach(d => {
+      if (!d.date || new Date(d.date) > through) return;
+      if (!isGeneralFundAccount(getExpenseAccountId(d))) return;
+      if (d.isPayrollGenerated && !d.isBenefit) {
+        const netPay = parseFloat(d.netPay);
+        if (!Number.isFinite(netPay)) return;
+        const held = Math.max(0, parseFloat(d.amount || 0) - netPay);
+        if (held < 0.005) return;
+        const m = d.payrollMonth || String(d.date).slice(0, 7), r = row(m);
+        const parts = { 'Workers Tithe': +d.workersTithe || 0, 'SSS': +d.sssDeduction || 0, 'BOP': +d.bopDeduction || 0, 'Decker': +d.deckerDeduction || 0, 'Other': +d.otherDeductionAmount || 0 };
+        let split = 0;
+        KINDS.forEach(k => { if (parts[k]) { r.w[k] = (r.w[k] || 0) + parts[k]; split += parts[k]; } });
+        if (Math.abs(held - split) >= 0.005) { r.w.Other = (r.w.Other || 0) + (held - split); r.unsplit += held - split; }
+        if (String(d.date).slice(0, 10) > todayIso) { r.future += held; totFuture += held; }
+        totW += held;
+      } else if (d.type === 'deduction-payment') {
+        const m = d.payrollMonth || String(d.date).slice(0, 7), r = row(m), k = kindOf(d.deductionKind);
+        r.r[k] = (r.r[k] || 0) + (parseFloat(d.amount || 0) || 0);
+        totR += parseFloat(d.amount || 0) || 0;
+      }
+    });
+    const keys = Object.keys(months).sort();
+    if (!keys.length) return '<div class="muted">No payroll withholdings or remittances recorded.</div>';
+    const ml = m => { const [y, mm] = m.split('-'); const n = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][(+mm || 1) - 1]; return n ? n + ' ' + y : m; };
+    const peso = v => '₱ ' + fmt(v);
+    const cell = (w, r) => {
+      if (!w && !r) return '<td style="text-align:right;color:#bbb;">-</td>';
+      const gap = (w || 0) - (r || 0);
+      const col = Math.abs(gap) < 0.005 ? '#1e8449' : (gap > 0 ? '#b03a2e' : '#8a6d00');
+      return `<td style="text-align:right;white-space:nowrap;">${peso(w || 0)} / ${peso(r || 0)}<br><span style="color:${col};font-weight:700;">${Math.abs(gap) < 0.005 ? 'remitted' : (gap > 0 ? 'held ' + peso(gap) : 'over ' + peso(-gap))}</span></td>`;
+    };
+    let body = '';
+    keys.forEach(m => {
+      const r = months[m];
+      const wSum = KINDS.reduce((a, k) => a + (r.w[k] || 0), 0), rSum = KINDS.reduce((a, k) => a + (r.r[k] || 0), 0);
+      const gap = wSum - rSum;
+      body += `<tr><td style="white-space:nowrap;">${escapeHtml(ml(m))}${r.future >= 0.005 ? ` <span class="rbadge rbadge-awaiting" title="Payroll dated after today">future-dated ${peso(r.future)}</span>` : ''}</td>${KINDS.map(k => cell(r.w[k], r.r[k])).join('')}<td style="text-align:right;white-space:nowrap;font-weight:700;color:${Math.abs(gap) < 0.005 ? '#1e8449' : (gap > 0 ? '#b03a2e' : '#8a6d00')};">${peso(gap)}</td></tr>`;
+    });
+    return `<div class="review-sub-head">What makes up the withholdings held</div>
+      <div class="muted" style="font-size:11px;margin-bottom:4px;">Per payroll month: withheld / remitted. "Remitted" counts only remittances recorded in Financial Overview &rarr; Deductions Payable &rarr; Record Payment (with the payroll month and kind). A remittance entered as an ordinary expense is not counted here.</div>
+      <div style="overflow-x:auto;"><table class="unbudgeted-table" style="font-size:10.5px;">
+        <tr class="unbudgeted-header-row"><td>Month</td>${KINDS.map(k => `<td style="text-align:right;">${escapeHtml(k)}</td>`).join('')}<td style="text-align:right;">Held</td></tr>
+        ${body}
+        <tr style="font-weight:700;"><td>Total</td><td colspan="${KINDS.length}" style="text-align:right;">withheld ${peso(totW)} &middot; remitted ${peso(totR)}${totFuture >= 0.005 ? ` &middot; of which future-dated payroll ${peso(totFuture)}` : ''}</td><td style="text-align:right;">${peso(totW - totR)}</td></tr>
+      </table></div>`;
+  }
+
   function renderExpenseEntryHtml(e) {
     reviewExpenseById.set(e.id, e);
     const resolved = resolveExpenseReceipts(e);
@@ -4094,7 +4190,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     return `
       <div class="review-entry" id="review-entry-${escapeAttr(e.id)}">
         <div class="review-entry-main">
-          ${escapeHtml(e.date || '-')} · ${escapeHtml(e.payee || e.category || 'Expense')} · <span class="rpeso">₱ ${fmt(e.amount || 0)}</span>
+          ${escapeHtml(e.date || '-')} · ${escapeHtml(e.payee || e.category || 'Expense')}${e.isPayrollGenerated && e.payrollParticulars ? ' · ' + escapeHtml(e.payrollParticulars) : ''} · <span class="rpeso">₱ ${fmt(e.amount || 0)}</span>${String(e.date || '').slice(0, 10) > new Date().toISOString().slice(0, 10) ? ' <span class="rbadge rbadge-awaiting" title="Dated after today">future-dated</span>' : ''}${e.isPayrollGenerated && e.status === 'Pending' ? ' <span class="rbadge rbadge-awaiting">Pending</span>' : ''}
         </div>
         <div class="review-entry-actions">
           ${receiptCell}
