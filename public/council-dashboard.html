@@ -1356,6 +1356,23 @@
     });
     return { expOrderMain, expOrderSub, catKeyToMain, catKeyToSub, incOrderMain, incOrderSub, incKeyToMain, incKeyToSub, gfExpenseKeys, gfIncomeKeys };
   }
+  // Copied from budget-vs-actual.html aliasIncomeLine() - keep in step. An income category with no budget line of its own
+  // that belongs to a combined line: one of the '/' parts of a line's last segment in the same main (e.g. "Fund Raisings" in
+  // "Pledge/Donation/Love Gift/Others/Fund Raisings"), or special-project proceeds ("Fund Raisings" / "Activity
+  // Contribution", as special-projects.html posts them) -> the line whose name has "Fund Raising". Else null.
+  function aliasIncomeLine(raw, keys) {
+    const t = String(raw || '').trim(); if (!t) return null;
+    const parts = t.split(' - ');
+    const main = parts.length > 1 ? parts[0].trim().toLowerCase() : '';
+    const sing = x => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
+    const tail = sing(parts[parts.length - 1]);
+    if (!tail) return null;
+    const pool = keys.filter(k => k.includes(' - ') && k !== t && (!main || k.toLowerCase().startsWith(main + ' - ')));
+    const lastOf = k => k.split(' - ').pop();
+    let hit = pool.find(k => lastOf(k).includes('/') && lastOf(k).split('/').some(p => sing(p) === tail));
+    if (!hit && /^(fund ?raising|activity contribution)$/.test(tail)) hit = pool.find(k => /fund ?rais/i.test(lastOf(k)));
+    return hit || null;
+  }
   const MISC_MAIN = 'Miscellaneous (Unbudgeted)';
   // Main/sub classification copied from print-report.html buildExpGroups()/buildIncGroups() (labels for the
   // Miscellaneous sub-lines are not needed here, only which MAIN bucket an entry lands in) - keep in step.
@@ -1406,6 +1423,10 @@
       if (cleanedSub.toLowerCase().startsWith('occasional offering')) cleanedSub = cleanedSub.replace(/occasional offering/i, '').replace(/^[\s\-]+/, '').trim();
       if (!cleanedSub) cleanedSub = 'General';
       sub = formatCategoryName(cleanedSub) || 'Others';
+      if (!S.gfIncomeKeys.some(k => k.toLowerCase() === subLow)) {       // copied from print-report.html - keep in step
+        const alias = aliasIncomeLine(budgetCat, S.gfIncomeKeys);
+        if (alias && S.incKeyToSub[alias]) sub = S.incKeyToSub[alias];
+      }
     } else {
       finalMain = checkMain;
       sub = formatCategoryName(budgetCat) || 'Others';
