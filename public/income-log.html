@@ -190,6 +190,7 @@
         <option value="Offering">Offering</option>
         <option value="Special Offering">Special Offering</option>
       </select>
+      <input type="search" id="filter-search" oninput="processData()" placeholder="🔎 Search name, notes, line or amount" style="flex:1; min-width:200px; padding:8px 12px; border:1px solid #ddd; border-radius:8px;">
     </div>
 
     <div class="total-bar">
@@ -281,6 +282,48 @@
   </div>
 </div>
 
+<!-- Entries of one date + type (replaces the old alert breakdown). Treasurer: Edit / Delete per entry. -->
+<div class="modal-overlay" id="entriesModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); align-items:center; justify-content:center; z-index:1000;">
+  <div style="background:white; border-radius:12px; padding:20px; width:min(860px,96vw); max-height:90vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <h3 style="color:#8B0000;" id="entries-title">Entries</h3>
+      <button onclick="closeEntriesModal()" style="background:none; border:none; font-size:20px; cursor:pointer;">×</button>
+    </div>
+    <div id="entries-body"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="editIncomeModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); align-items:center; justify-content:center; z-index:1100;">
+  <div style="background:white; border-radius:12px; padding:22px; width:min(520px,94vw); max-height:90vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <h3 style="color:#8B0000;">Edit Income Entry</h3>
+      <button onclick="closeEditIncomeModal()" style="background:none; border:none; font-size:20px; cursor:pointer;">×</button>
+    </div>
+    <div id="edit-inc-who" style="font-size:13px; color:#555; margin-bottom:10px;"></div>
+    <div id="edit-inc-warn" style="display:none; font-size:12px; background:#fdf3d9; color:#7a5c00; border-radius:8px; padding:8px 10px; margin-bottom:10px;"></div>
+    <label style="font-size:12px; color:#555;">Date</label>
+    <input type="date" id="edit-inc-date" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
+    <label style="font-size:12px; color:#555;">Amount (₱)</label>
+    <input type="number" id="edit-inc-amount" min="0.01" step="0.01" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
+    <label style="font-size:12px; color:#555;">Type</label>
+    <select id="edit-inc-type" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <label style="font-size:12px; color:#555;">Budget Category (Income Account)</label>
+    <input id="edit-inc-cat" list="edit-inc-cats" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
+    <datalist id="edit-inc-cats"></datalist>
+    <label style="font-size:12px; color:#555;">Budget Details / Remarks</label>
+    <input id="edit-inc-details" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
+    <label style="font-size:12px; color:#555;">Payment Method</label>
+    <select id="edit-inc-payment" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <label style="font-size:12px; color:#555;">Notes</label>
+    <textarea id="edit-inc-notes" rows="2" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 6px;"></textarea>
+    <div style="font-size:11px; color:#888; margin-bottom:12px;">The giver is not editable here (it is tied to the tither's record and certificate). To change who gave, delete this entry and enter it again in Income Entry. The account (Cash on Hand / Cash in Bank / fund) follows Type and Payment Method, the same way Income Entry sets it.</div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button class="btn-export" style="background:#999;" onclick="closeEditIncomeModal()">Cancel</button>
+      <button class="btn-export" id="edit-inc-save" onclick="saveIncomeEdit()">Save Changes</button>
+    </div>
+  </div>
+</div>
+
 <script>
   const firebaseConfig = {
     apiKey: "AIzaSyCimlS-2_tInj_khQ6KIaeocHYVVK0hwtc",
@@ -362,8 +405,9 @@
       const matchMonth = (selMonth === 'all') ? true : r.date.substring(5, 7) === selMonth;
       const matchType = !typeF || r.type === typeF;
       const isTransfer = (r.type || '').toLowerCase() === 'transfer';
-      return matchYear && matchMonth && matchType && !isTransfer && !r.isSpecialProject;
+      return matchYear && matchMonth && matchType && !isTransfer && !r.isSpecialProject && matchesIncomeSearch(r);
     });
+    refreshTypeFilter();
 
     // Consolidate by Date and Type
     const groups = {};
@@ -395,30 +439,220 @@
       return;
     }
 
+    const canEdit = isIncomeEditor();
     tbody.innerHTML = consolidatedData.map((g, index) => `
-      <tr class="consolidated-row" onclick="viewBreakdown('${g.date}', '${g.type}')">
-        <td><strong>${g.date}</strong></td>
-        <td><span class="badge badge-${g.type.split(' ')[0]}">${g.type}</span></td>
+      <tr class="consolidated-row" data-group-index="${index}">
+        <td><strong>${escapeHtml(g.date)}</strong></td>
+        <td><span class="badge badge-${escapeHtml(String(g.type || '').split(' ')[0])}">${escapeHtml(g.type || '')}</span></td>
         <td><strong>₱${fmt(g.total)}</strong></td>
-        <td>${g.count} members</td>
-        <td style="color: #c0392b; font-weight: bold;">View Details →</td>
+        <td>${g.count} ${g.count === 1 ? 'entry' : 'entries'}</td>
+        <td style="color: #c0392b; font-weight: bold;">${canEdit ? 'View / Edit →' : 'View Details →'}</td>
       </tr>
     `).join('');
   }
 
-  function viewBreakdown(date, type) {
-    const group = consolidatedData.find(g => g.date === date && g.type === type);
-    if (!group) return;
+  // ── Income entries: view, and (Treasurer only) edit / delete ─────────────
+  // firestore.rules already lets only the Treasurer update/delete `income`;
+  // every handler re-checks the role, and every change writes an audit entry
+  // with the full before/after document (a deleted entry's snapshot lives on
+  // in the Audit Log).
+  const INCOME_TYPES = ['Source of Funds', 'Occasional Offering', 'Special Offering', 'Investment Income', 'Mission Fund', 'Building Fund'];
+  const PAYMENT_METHODS = ['Cash', 'Bank Transfer'];
+  let incomeAccountKeys = [];
+  let openGroupKey = null;     // date|type of the entries modal that is open
+  let editingIncome = null;    // the income doc being edited
+  const isIncomeEditor = () => !!(activeProfile && activeProfile.role === 'Treasurer');
 
-    let details = `BREAKDOWN FOR ${type} (${date})\n\n`;
-    group.items.forEach((item, i) => {
-      details += `${i + 1}. ${item.member || 'Anonymous'}: ₱${fmt(item.amount)}\n`;
-      if (item.notes) details += `   Note: ${item.notes}\n`;
-    });
-    details += `\nTOTAL: ₱${fmt(group.total)}`;
-
-    alert(details);
+  // Copied from tithe-entry.html mapTypeToAccount() - keep in step.
+  function mapTypeToAccount(type, payment) {
+    const fixedMapping = { 'Building Fund': 'building', 'Mission Fund': 'mission', 'Investment Income': 'investment' };
+    if (fixedMapping[type]) return fixedMapping[type];
+    return payment === 'Bank Transfer' ? 'cash-bank' : 'cash-hand';
   }
+  const ACCOUNT_LABELS = { 'cash-hand': 'Cash on Hand', 'cash-bank': 'Cash in Bank', 'building': 'Building Fund', 'mission': 'Mission Fund', 'investment': 'Investments/TD', 'petty-cash': 'Petty Cash' };
+
+  function matchesIncomeSearch(r) {
+    const q = String((document.getElementById('filter-search') || {}).value || '').trim().toLowerCase();
+    if (!q) return true;
+    return [r.member, r.memberId, r.notes, r.budgetDetails, r.budgetCategory, r.type, r.payment, r.date, String(r.amount), fmt(parseFloat(r.amount || 0))]
+      .some(v => String(v || '').toLowerCase().includes(q));
+  }
+
+  function refreshTypeFilter() {
+    const sel = document.getElementById('filter-type');
+    if (!sel) return;
+    const have = new Set([...sel.options].map(o => o.value));
+    [...new Set(rawRecords.map(r => r.type).filter(Boolean))].sort().forEach(t => {
+      if (have.has(t) || String(t).toLowerCase() === 'transfer') return;
+      const o = document.createElement('option'); o.value = t; o.textContent = t; sel.appendChild(o); have.add(t);
+    });
+  }
+
+  function openEntriesFor(group) {
+    openGroupKey = group.date + '|' + group.type;
+    renderEntriesModal();
+    document.getElementById('entriesModal').style.display = 'flex';
+  }
+  function closeEntriesModal() { document.getElementById('entriesModal').style.display = 'none'; openGroupKey = null; }
+
+  function renderEntriesModal() {
+    const group = consolidatedData.find(g => (g.date + '|' + g.type) === openGroupKey);
+    const body = document.getElementById('entries-body');
+    if (!group) { body.innerHTML = '<div class="empty">No entries left for this date and type.</div>'; return; }
+    document.getElementById('entries-title').textContent = `${group.type || 'Income'} · ${group.date}`;
+    const canEdit = isIncomeEditor();
+    const rows = group.items.slice().sort((a, b) => String(a.member || '').localeCompare(String(b.member || ''))).map(r => {
+      const acct = r.targetAccount || mapTypeToAccount(r.type, r.payment);
+      const extra = [r.budgetDetails, r.notes].map(v => String(v || '').trim()).filter(Boolean).join(' · ');
+      return `<tr>
+        <td>${escapeHtml(r.member || 'Anonymous')}${r.memberId && r.memberId !== 'GENERAL' ? ` <span style="color:#999; font-size:11px;">#${escapeHtml(r.memberId)}</span>` : ''}</td>
+        <td style="text-align:right; white-space:nowrap;"><strong>₱${fmt(parseFloat(r.amount || 0))}</strong></td>
+        <td>${escapeHtml(r.budgetCategory || '')}${extra ? `<div style="font-size:11px; color:#777;">${escapeHtml(extra)}</div>` : ''}</td>
+        <td style="white-space:nowrap;">${escapeHtml(r.payment || '')}<div style="font-size:11px; color:#777;">${escapeHtml(ACCOUNT_LABELS[acct] || acct)}</div></td>
+        <td style="white-space:nowrap;">${r.countSheetId ? '<span title="Linked to a count sheet">📎</span>' : ''}</td>
+        ${canEdit ? `<td style="white-space:nowrap;">
+          <button type="button" class="btn-export" style="padding:5px 10px; font-size:12px;" data-inc-act="edit" data-inc-id="${escapeHtml(r.id)}">Edit</button>
+          <button type="button" class="btn-export" style="padding:5px 10px; font-size:12px; background:#b03a2e;" data-inc-act="delete" data-inc-id="${escapeHtml(r.id)}">Delete</button>
+        </td>` : ''}
+      </tr>`;
+    }).join('');
+    body.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%; font-size:13px;">
+      <thead><tr><th>Giver</th><th style="text-align:right;">Amount</th><th>Line / Details</th><th>Payment / Account</th><th></th>${canEdit ? '<th></th>' : ''}</tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><td><strong>Total (${group.count})</strong></td><td style="text-align:right;"><strong>₱${fmt(group.total)}</strong></td><td colspan="${canEdit ? 4 : 3}"></td></tr></tfoot>
+    </table></div>
+    ${canEdit ? '' : '<div style="font-size:11px; color:#888; margin-top:8px;">Only the Treasurer can edit or delete income entries.</div>'}`;
+  }
+
+  async function loadIncomeAccountKeys() {
+    if (incomeAccountKeys.length) return;
+    try {
+      const doc = await db.collection('settings').doc('accountStructure').get();
+      incomeAccountKeys = doc.exists && Array.isArray(doc.data().income) ? doc.data().income.slice() : [];
+    } catch (e) { console.warn('accountStructure unavailable', e && e.message); }
+  }
+
+  // A month whose report has already been submitted / signed: editing it changes a report others have seen.
+  async function reportStatusFor(dateStr) {
+    const m = String(dateStr || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return '';
+    try {
+      const doc = await db.collection('reportReviews').doc(`monthly-${m}`).get();
+      const st = doc.exists ? String(doc.data().status || '') : '';
+      return st && st !== 'draft' ? st : '';
+    } catch (e) { return ''; }
+  }
+  const statusText = st => st.replace(/_/g, ' ');
+
+  async function openIncomeEdit(id) {
+    if (!isIncomeEditor()) return;
+    const r = rawRecords.find(x => x.id === id);
+    if (!r) return;
+    editingIncome = { ...r };
+    await loadIncomeAccountKeys();
+    const opts = (list, cur) => [...new Set(list.concat(cur ? [cur] : []))].map(v => `<option value="${escapeHtml(v)}"${v === cur ? ' selected' : ''}>${escapeHtml(v)}</option>`).join('');
+    document.getElementById('edit-inc-who').innerHTML = `Giver: <strong>${escapeHtml(r.member || 'Anonymous')}</strong>${r.memberId && r.memberId !== 'GENERAL' ? ' #' + escapeHtml(r.memberId) : ''}`;
+    document.getElementById('edit-inc-date').value = r.date || '';
+    document.getElementById('edit-inc-amount').value = r.amount != null ? r.amount : '';
+    document.getElementById('edit-inc-type').innerHTML = opts(INCOME_TYPES, r.type || '');
+    document.getElementById('edit-inc-cat').value = r.budgetCategory || '';
+    document.getElementById('edit-inc-cats').innerHTML = [...new Set(incomeAccountKeys.concat(['Not in the budget'], rawRecords.map(x => x.budgetCategory).filter(Boolean)))].sort()
+      .map(v => `<option value="${escapeHtml(v)}">`).join('');
+    document.getElementById('edit-inc-details').value = r.budgetDetails || '';
+    document.getElementById('edit-inc-payment').innerHTML = opts(PAYMENT_METHODS, r.payment || '');
+    document.getElementById('edit-inc-notes').value = r.notes || '';
+    const warns = [];
+    if (r.countSheetId) warns.push('This entry is part of a Sunday count sheet. Changing its amount or date will show "Entries changed since count" on the report - that is expected when correcting a mistake.');
+    const st = await reportStatusFor(r.date);
+    if (st) warns.push(`The ${String(r.date).slice(0, 7)} monthly report is already "${statusText(st)}". Editing changes figures others have reviewed.`);
+    const w = document.getElementById('edit-inc-warn');
+    w.innerHTML = warns.map(escapeHtml).join('<br>'); w.style.display = warns.length ? 'block' : 'none';
+    document.getElementById('editIncomeModal').style.display = 'flex';
+  }
+  function closeEditIncomeModal() { document.getElementById('editIncomeModal').style.display = 'none'; editingIncome = null; }
+
+  async function saveIncomeEdit() {
+    if (!isIncomeEditor() || !editingIncome) return;
+    const before = editingIncome;
+    const date = document.getElementById('edit-inc-date').value;
+    const amount = Math.round((parseFloat(document.getElementById('edit-inc-amount').value) || 0) * 100) / 100;
+    const type = document.getElementById('edit-inc-type').value;
+    const budgetCategory = document.getElementById('edit-inc-cat').value.trim();
+    const budgetDetails = document.getElementById('edit-inc-details').value.trim();
+    const payment = document.getElementById('edit-inc-payment').value;
+    const notes = document.getElementById('edit-inc-notes').value.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { alert('Please enter a valid date.'); return; }
+    if (!(amount > 0)) { alert('Please enter an amount greater than zero.'); return; }
+    if (!budgetCategory) { alert('Please choose a budget category.'); return; }
+    const patch = {};
+    const setIf = (k, v) => { if ((before[k] == null ? '' : before[k]) !== v) patch[k] = v; };
+    setIf('date', date); if (Number(before.amount) !== amount) patch.amount = amount;
+    setIf('type', type); setIf('budgetCategory', budgetCategory); setIf('budgetDetails', budgetDetails);
+    setIf('payment', payment); setIf('notes', notes);
+    if ('type' in patch || 'payment' in patch) {
+      const acct = mapTypeToAccount(type, payment);
+      if (before.targetAccount !== acct) patch.targetAccount = acct;
+    }
+    if (!Object.keys(patch).length) { closeEditIncomeModal(); return; }
+    if (patch.date) {
+      const st = await reportStatusFor(patch.date);
+      if (st && String(patch.date).slice(0, 7) !== String(before.date).slice(0, 7)
+        && !confirm(`The ${patch.date.slice(0, 7)} monthly report is already "${statusText(st)}". Move this entry into that month anyway?`)) return;
+    }
+    const changed = Object.keys(patch).map(k => `${k}: ${k === 'amount' ? '₱' + fmt(Number(before[k] || 0)) + ' → ₱' + fmt(patch[k]) : (before[k] || '(blank)') + ' → ' + (patch[k] || '(blank)')}`);
+    if (!confirm(`Save these changes to ${before.member || 'this entry'} (${before.date})?\n\n${changed.join('\n')}`)) return;
+    const btn = document.getElementById('edit-inc-save');
+    btn.disabled = true; btn.textContent = 'Saving...';
+    try {
+      const user = firebase.auth().currentUser;
+      const full = { ...patch, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeProfile ? activeProfile.name : '' } };
+      await db.collection('income').doc(before.id).update(full);
+      const { id, ...beforeDoc } = before;
+      const afterDoc = { ...beforeDoc, ...full };
+      await writeAuditLog('income_updated', 'income', before.id, beforeDoc, afterDoc,
+        `Edited income entry of ${before.member || 'Anonymous'} (${before.date}): ${changed.join('; ')}`);
+      const idx = rawRecords.findIndex(x => x.id === before.id);
+      if (idx >= 0) rawRecords[idx] = { id: before.id, ...afterDoc };
+      if (patch.date || patch.type) openGroupKey = (patch.date || before.date) + '|' + (patch.type || before.type);
+      closeEditIncomeModal();
+      processData(); renderEntriesModal();
+    } catch (err) {
+      console.error(err);
+      alert('Could not save the change: ' + (err && err.message ? err.message : 'unknown error'));
+    } finally { btn.disabled = false; btn.textContent = 'Save Changes'; }
+  }
+
+  async function deleteIncomeEntry(id) {
+    if (!isIncomeEditor()) return;
+    const r = rawRecords.find(x => x.id === id);
+    if (!r) return;
+    const warns = [];
+    if (r.countSheetId) warns.push('It is part of a Sunday count sheet (the report will show "Entries changed since count").');
+    const st = await reportStatusFor(r.date);
+    if (st) warns.push(`The ${String(r.date).slice(0, 7)} monthly report is already "${statusText(st)}".`);
+    if (!confirm(`Delete this income entry?\n\n${r.date} · ${r.member || 'Anonymous'} · ${r.type || ''} · ₱${fmt(parseFloat(r.amount || 0))}\n${warns.length ? '\n' + warns.join('\n') + '\n' : ''}\nThis cannot be undone here; a full copy is kept in the Audit Log.`)) return;
+    try {
+      await db.collection('income').doc(id).delete();
+      const { id: _id, ...beforeDoc } = r;
+      await writeAuditLog('income_deleted', 'income', id, beforeDoc, null,
+        `Deleted income entry of ${r.member || 'Anonymous'} (${r.date}, ${r.type || ''}, ₱${fmt(parseFloat(r.amount || 0))})`);
+      rawRecords = rawRecords.filter(x => x.id !== id);
+      processData(); renderEntriesModal();
+    } catch (err) {
+      console.error(err);
+      alert('Could not delete the entry: ' + (err && err.message ? err.message : 'unknown error'));
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const row = event.target && event.target.closest ? event.target.closest('tr[data-group-index]') : null;
+    if (row) { const g = consolidatedData[Number(row.dataset.groupIndex)]; if (g) openEntriesFor(g); return; }
+    const b = event.target && event.target.closest ? event.target.closest('[data-inc-act]') : null;
+    if (!b) return;
+    event.preventDefault();
+    if (b.dataset.incAct === 'edit') openIncomeEdit(b.dataset.incId);
+    else if (b.dataset.incAct === 'delete') deleteIncomeEntry(b.dataset.incId);
+  });
 
   function fmt(n) {
     return (n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1081,6 +1315,7 @@
       if (mbtn) mbtn.style.display = profile && profile.role === 'Treasurer' ? 'inline-block' : 'none';
       const gbtn = document.getElementById('btn-manage-sheets');
       if (gbtn) gbtn.style.display = profile && profile.role === 'Treasurer' ? 'inline-block' : 'none';
+      processData();            // the "View / Edit" label depends on the role
     });
   }
 </script>
