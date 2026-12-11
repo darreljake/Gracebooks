@@ -1074,6 +1074,31 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   // Monthly rows for the payer-less entries of one income sub-line:
   // [{label, amt}] - one row per date for Sunday-type lines, otherwise one
   // per distinct label (specific detail, else dated fallback).
+  // Copied from budget-vs-actual.html aliasIncomeLine() - keep in step. An income category with no budget line of its own
+  // that belongs to a combined line: one of the '/' parts of a line's last segment in the same main (e.g. "Fund Raisings" in
+  // "Pledge/Donation/Love Gift/Others/Fund Raisings"), or special-project proceeds ("Fund Raisings" / "Activity
+  // Contribution", as special-projects.html posts them) -> the line whose name has "Fund Raising". Else null.
+  function aliasIncomeLine(raw, keys) {
+    const t = String(raw || '').trim(); if (!t) return null;
+    const parts = t.split(' - ');
+    const main = parts.length > 1 ? parts[0].trim().toLowerCase() : '';
+    const sing = x => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
+    const tail = sing(parts[parts.length - 1]);
+    if (!tail) return null;
+    const pool = keys.filter(k => k.includes(' - ') && k !== t && (!main || k.toLowerCase().startsWith(main + ' - ')));
+    const lastOf = k => k.split(' - ').pop();
+    let hit = pool.find(k => lastOf(k).includes('/') && lastOf(k).split('/').some(p => sing(p) === tail));
+    if (!hit && /^(fund ?raising|activity contribution)$/.test(tail)) hit = pool.find(k => /fund ?rais/i.test(lastOf(k)));
+    return hit || null;
+  }
+  // The entry's own category name when it was rolled into a combined line by aliasIncomeLine() (e.g. "Activity
+  // Contribution" inside "Pledge/.../Fund Raisings"), so its dated fallback row still says what it was; else ''.
+  function aliasedOwnName(d) {
+    const raw = String(d.budgetCategory || d.category || '').trim();
+    const keys = (accountOrder.income || []);
+    if (!raw || keys.some(k => k.toLowerCase() === raw.toLowerCase()) || !aliasIncomeLine(raw, keys)) return '';
+    return formatCategoryName(raw.includes(' - ') ? raw.split(' - ').slice(1).join(' - ').trim() : raw);
+  }
   function buildGeneralIncomeRows(entries, subLabel, sundayLine, isMiscLine) {
     const rows = {}, order = [];
     entries.forEach(d => {
@@ -1087,7 +1112,8 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       } else if (det) {
         key = 'l|' + normalizeGroupKey(det); label = det; isDetail = true;
       } else {
-        label = dp ? `${subLabel} — ${dp.short}` : subLabel;
+        const own = aliasedOwnName(d) || subLabel;
+        label = dp ? `${own} — ${dp.short}` : own;
         key = 'l|' + normalizeGroupKey(label);
       }
       if (!rows[key]) { rows[key] = { label, amt: 0, n: 0, date: dp ? dp.key : '', details: [], isDetail }; order.push(key); }
@@ -2290,6 +2316,11 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           }
           if (!cleanedSub) cleanedSub = 'General';
           sub = formatCategoryName(cleanedSub) || 'Others';
+          // Project proceeds / a part of a combined line count on that combined budget line (owner request).
+          if (!gfIncomeKeys.some(k => k.toLowerCase() === subLow)) {
+            const alias = aliasIncomeLine(budgetCat, gfIncomeKeys);
+            if (alias && incKeyToSub[alias]) sub = incKeyToSub[alias];
+          }
         } else {
           finalMain = checkMain;
           sub = formatCategoryName(budgetCat) || 'Others';
