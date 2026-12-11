@@ -932,15 +932,17 @@
       const label = k.startsWith(g.main + ' - ') ? k.slice(g.main.length + 3) : (k.includes(' - ') ? k.split(' - ').slice(1).join(' - ') : k);
       const sAnn = budgets.expense[k] || 0;
       const sBud = currentPeriod === 'monthly' ? expenseBudgetForMonth(k, mo) : sAnn;
-      const sAct = fExp.filter(d=>{
+      const subEntries = fExp.filter(d=>{
         // Also skip transfers in sub-items
         const origType = (d.type || '').toLowerCase();
         const origBudgetCat = (d.budgetCategory || '').toLowerCase();
         if (origType.includes('transfer') || origBudgetCat.includes('transfer')) return false;
         return d.budgetCategory===k||d.category===k;
-      }).reduce((s,d)=>s+parseFloat(d.amount||0),0);
+      });
+      const sAct = subEntries.reduce((s,d)=>s+parseFloat(d.amount||0),0);
       const sRem = sBud - sAct;
       html += `<tr class="row-sub"><td style="padding-left:25px;">└ ${label}</td><td>₱${fmt(sAnn)}</td><td>₱${fmt(sBud)}</td><td>₱${fmt(sAct)}</td><td style="color:${sRem<0?'#c0392b':'#27ae60'}">₱${fmt(Math.abs(sRem))}</td><td></td></tr>`;
+      if (!sAnn && isCatchAllCategory(k) && subEntries.length) html += bvaDetailRows(bvaGroupBy(subEntries, d => bvaMiscLabel(d, 'expense')));
     });
 }
     });
@@ -1006,6 +1008,11 @@
   // Also filter groups to remove Building Fund and Transfers
   const filteredGroups = groups.filter(g => !g.main.toLowerCase().includes('building fund') && !g.main.toLowerCase().includes('transfer'));
 
+  // Lines that really exist (budgeted or in the account structure), before unbudgeted categories are appended below.
+  const baseKeys = budgetedKeys.slice();
+  const aliasKeys = [...new Set(baseKeys.concat(allKeys))];
+  const resolveCat = rawCat => findMatchingBudgetCategory(rawCat, baseKeys) || aliasIncomeLine(rawCat, aliasKeys) || findMatchingBudgetCategory(rawCat, budgetedKeys) || rawCat;
+
   fInc.forEach(d => {
     // First, check if the original source fields contain building fund or transfer
     const origType = (d.type || '').toLowerCase();
@@ -1016,8 +1023,8 @@
     }
     
     const rawCat = d.budgetCategory || d.type || 'Uncategorized';
-    // Try to find matching budget category
-    const matchedCat = findMatchingBudgetCategory(rawCat, budgetedKeys) || rawCat;
+    // Try to find matching budget category (or the combined line it belongs to)
+    const matchedCat = resolveCat(rawCat);
     // Skip Building Fund and Transfer entries from appearing as unbudgeted lines
     if (matchedCat.toLowerCase().includes('building fund') || matchedCat.toLowerCase().includes('transfer')) return;
     if (!budgetedKeys.includes(matchedCat)) {
@@ -1039,7 +1046,7 @@
     const bud = currentPeriod === 'monthly' ? g.items.reduce((s,k)=>s+incomeBudgetForMonth(k, mo),0) : ann;
     const act = fInc.filter(d => {
       const rawCat = d.budgetCategory || d.type || '';
-      const matchedCat = findMatchingBudgetCategory(rawCat, budgetedKeys) || rawCat;
+      const matchedCat = resolveCat(rawCat);
       return g.items.includes(matchedCat);
     }).reduce((s,d)=>s+parseFloat(d.amount||0),0);
     
@@ -1064,12 +1071,21 @@
         const label = k.startsWith(g.main + ' - ') ? k.slice(g.main.length + 3) : (k.includes(' - ') ? k.split(' - ').slice(1).join(' - ') : k);
         const sAnn = budgets.income[k]||0;
         const sBud = currentPeriod === 'monthly' ? incomeBudgetForMonth(k, mo) : sAnn;
-        const sAct = fInc.filter(d=>{
+        const subEntries = fInc.filter(d=>{
           const rawCat = d.budgetCategory || d.type || '';
-          const matchedCat = findMatchingBudgetCategory(rawCat, budgetedKeys) || rawCat;
+          const matchedCat = resolveCat(rawCat);
           return matchedCat === k;
-        }).reduce((s,d)=>s+parseFloat(d.amount||0),0);
+        });
+        const sAct = subEntries.reduce((s,d)=>s+parseFloat(d.amount||0),0);
         html += `<tr class="row-sub"><td style="padding-left:25px;">└ ${label}</td><td>₱${fmt(sAnn)}</td><td>₱${fmt(sBud)}</td><td>₱${fmt(sAct)}</td><td>₱${fmt(Math.abs(sAct-sBud))}</td><td></td></tr>`;
+        // A combined line that also collects other categories (e.g. project proceeds): show what each part brought in.
+        const viaOther = aliasKeys.includes(k) ? subEntries.filter(d => findMatchingBudgetCategory(d.budgetCategory || d.type || '', baseKeys) !== k) : [];
+        if (viaOther.length) {
+          const fmtPart = raw => { const t = String(raw || '').trim(); return t.includes(' - ') ? t.split(' - ').slice(1).join(' - ') : t; };
+          html += bvaDetailRows(bvaGroupBy(subEntries, d => findMatchingBudgetCategory(d.budgetCategory || d.type || '', baseKeys) === k ? 'Recorded directly on this line' : fmtPart(d.budgetCategory || d.type)));
+        } else if (!sAnn && isCatchAllCategory(k) && subEntries.length) {
+          html += bvaDetailRows(bvaGroupBy(subEntries, d => bvaMiscLabel(d, 'income')));
+        }
       });
     }
   });
@@ -2105,6 +2121,67 @@
   function setPeriod(p,b) { currentPeriod = p; document.querySelectorAll('.period-btn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); renderAll(); }
   function fmt(n) { return (n||0).toLocaleString('en-PH',{minimumFractionDigits:2, maximumFractionDigits:2}); }
 
+  // ── Budget vs Actual tables: combined lines and unbudgeted detail ──
+  // An income category with no budget line of its own that belongs to a combined budget line: either it is one of the parts
+  // of a line named like "Pledge/Donation/Love Gift/Others/Fund Raisings" (same main), or it is a special-project proceeds
+  // posting (special-projects.html posts "Occasional Offering - Fund Raisings" / "- Activity Contribution"), which goes to
+  // the line whose name has "Fund Raising" in it. Returns that line's key, or null (the category then shows on its own).
+  function aliasIncomeLine(raw, keys) {
+    const t = String(raw || '').trim(); if (!t) return null;
+    const parts = t.split(' - ');
+    const main = parts.length > 1 ? parts[0].trim().toLowerCase() : '';
+    const sing = x => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
+    const tail = sing(parts[parts.length - 1]);
+    if (!tail) return null;
+    const pool = keys.filter(k => k.includes(' - ') && k !== t && (!main || k.toLowerCase().startsWith(main + ' - ')));
+    const lastOf = k => k.split(' - ').pop();
+    let hit = pool.find(k => lastOf(k).includes('/') && lastOf(k).split('/').some(p => sing(p) === tail));
+    if (!hit && /^(fund ?raising|activity contribution)$/.test(tail)) hit = pool.find(k => /fund ?rais/i.test(lastOf(k)));
+    return hit || null;
+  }
+  // "Not in the budget" and similar catch-all categories: the entries are listed by what they were for, so the Committee
+  // sees the special offerings / one-off spending behind the total. Same label sources as print-report.html's
+  // pickMiscLabel() (income: budgetDetails, notes, payer name, type; expense: particulars, notes, payee, category), except
+  // that the payer name is the entry's own text (no roster lookup), as on the Council Dashboard.
+  const BVA_GENERIC = new Set(['source of funds', 'occasional offering', 'special offering', 'miscellaneous', 'misc', 'others', 'other', 'unbudgeted', 'n a', 'na', 'none', 'general', 'general collection', 'uncategorized', '']);
+  const BVA_GENERIC_WORDS = new Set(['source', 'of', 'funds', 'occasional', 'offering', 'special', 'miscellaneous', 'misc', 'others', 'other', 'unbudgeted', 'na', 'n', 'a', 'none', 'general', 'uncategorized']);
+  function bvaCleanLabel(text) {
+    const cleaned = String(text || '').replace(/not in( the)? budget/ig, ' ').replace(/^[\s\-\:\/\.,;]+|[\s\-\:\/\.,;]+$/g, '').replace(/\s+/g, ' ').trim();
+    const norm = cleaned.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (BVA_GENERIC.has(norm) || norm.split(' ').every(w => BVA_GENERIC_WORDS.has(w))) return '';
+    return cleaned;
+  }
+  function isCatchAllCategory(k) {
+    const n = String(k || '').toLowerCase();
+    return /not in( the)? budget|unbudgeted|uncategorized/.test(n) || ['miscellaneous', 'others', 'other', 'misc'].includes(n.split(' - ').pop().trim());
+  }
+  function bvaMiscLabel(d, side) {
+    const member = String(d.member || d.name || '').trim();
+    const cands = side === 'income'
+      ? [d.budgetDetails, d.notes, ['', 'anonymous', 'general collection', 'loose offering'].includes(member.toLowerCase()) ? '' : member, d.type]
+      : [d.sub, d.notes, d.payee, d.category];
+    for (const c of cands) { const x = bvaCleanLabel(c); if (x) return x; }
+    return side === 'income' ? 'No details recorded' : 'Other unbudgeted (no details recorded)';
+  }
+  // Detail rows under a sub-line: [{label, amount, n, months}] biggest first. Display only - never changes a total.
+  function bvaDetailRows(items) {
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return items.sort((a, b) => b.amount - a.amount).map(x => {
+      const ms = [...x.months].sort((a, b) => a - b).map(m => MON[m - 1]).filter(Boolean).join(', ');
+      return `<tr class="row-detail"><td style="padding-left:48px; color:#666; font-size:12px;">· ${escapeHtml(x.label)} <span style="color:#999;">(${x.n} entr${x.n === 1 ? 'y' : 'ies'}${ms ? ' · ' + ms : ''})</span></td><td></td><td></td><td style="color:#666; font-size:12px;">₱${fmt(x.amount)}</td><td></td><td></td></tr>`;
+    }).join('');
+  }
+  function bvaGroupBy(entries, labelOf) {
+    const by = {};
+    entries.forEach(d => {
+      const label = labelOf(d); const k = label.toLowerCase().replace(/\s+/g, ' ').trim();
+      const x = by[k] || (by[k] = { label, amount: 0, n: 0, months: new Set() });
+      x.amount += parseFloat(d.amount || 0); x.n++;
+      const m = parseInt(String(d.date || '').slice(5, 7), 10); if (m >= 1 && m <= 12) x.months.add(m);
+    });
+    return Object.values(by);
+  }
+
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, char => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -2776,6 +2853,7 @@
       const t = String(raw).trim(); const l = t.toLowerCase();
       let k = keys.includes(t) ? t : lower[l];
       if (!k && side === 'income' && l.length > 2) k = keys.find(x => x.toLowerCase().includes(l));   // as the Budget vs Actual table does
+      if (!k && side === 'income') k = aliasIncomeLine(t, keys);       // e.g. project proceeds -> the combined "...Fund Raisings" line
       return k && ok.has(k) ? k : null;
     };
   }
