@@ -1976,11 +1976,22 @@
     const ptItems = (raw.passThrough && Array.isArray(raw.passThrough.items)) ? raw.passThrough.items : [];
     const ptSet = new Set(ptItems.map(i => ptKey(i.side, i.label || i.key)));
     ptItems.forEach(i => { if (i.key) ptSet.add(`${i.side}|${i.key}`); });
-    const isPT = (d, side) => {
-      if (!ptSet.size) return false;
+    // Entry-by-entry tags (settings/passThroughItems.entries = [{ side, id, label }], tagged in Budget vs Actual): an entry on
+    // ANY line counts as pass-through under its tag name - same rule as print-report.html's passThroughEntryLabels.
+    const ptEntries = (raw.passThrough && Array.isArray(raw.passThrough.entries)) ? raw.passThrough.entries : [];
+    const ptEntryLabel = new Map(ptEntries.filter(e => e && e.side && e.id).map(e => [`${e.side}#${e.id}`, String(e.label || 'Pass-through')]));
+    const ptLineLabel = new Map();
+    ptItems.forEach(i => { ptLineLabel.set(ptKey(i.side, i.label || i.key), i.label || i.key); if (i.key) ptLineLabel.set(`${i.side}|${i.key}`, i.label || i.key); });
+    // The pass-through name an entry counts under, or '' when it is not pass-through.
+    const ptNameOf = (d, side) => {
+      const el = d.id && ptEntryLabel.get(`${side}#${d.id}`);
+      if (el) return el;
+      if (!ptSet.size) return '';
       const c = side === 'income' ? classifyIncome(d, S) : classifyExpense(d, S);
-      return c.main === MISC_MAIN && ptSet.has(ptKey(side, miscLabelOf(d, side)));
+      if (c.main !== MISC_MAIN) return '';
+      return ptLineLabel.get(ptKey(side, miscLabelOf(d, side))) || '';
     };
+    const isPT = (d, side) => (ptSet.size || ptEntryLabel.size) ? !!ptNameOf(d, side) : false;
     const notPTi = d => !isPT(d, 'income'), notPTe = d => !isPT(d, 'expense');
     const fIncA = st.fInc.filter(notPTi), fExpA = st.fExp.filter(notPTe), fIncYA = stYtd.fInc.filter(notPTi), fExpYA = stYtd.fExp.filter(notPTe);
     const amt = d => parseFloat(d.amount || 0);
@@ -2064,25 +2075,29 @@
       const g = {};
       list.forEach(d => {
         const c = side === 'income' ? classifyIncome(d, S) : classifyExpense(d, S);
-        if (c.main !== MISC_MAIN) return;
+        if (c.main !== MISC_MAIN || (d.id && ptEntryLabel.has(`${side}#${d.id}`))) return;
         const label = miscLabelOf(d, side), k = ptKey(side, label), x = g[k] || (g[k] = { side, key: normalizeGroupKey(label), label, amount: 0, entries: 0, tagged: ptSet.has(k) });
         x.amount += amt(d); x.entries++;
       });
       return Object.values(g).sort((a, b) => b.amount - a.amount);
     };
-    const sumTagged = (list, side, it) => sumF(list.filter(d => { const c = side === 'income' ? classifyIncome(d, S) : classifyExpense(d, S); return c.main === MISC_MAIN && ptKey(side, miscLabelOf(d, side)) === ptKey(side, it.label || it.key); }), amt);
-    const ptRows = ptItems.map(it => ({
-      side: it.side, label: it.label || it.key, taggedBy: it.taggedBy && it.taggedBy.name || '', taggedAt: it.taggedAt || '',
+    // One row per side + pass-through name: tagged Miscellaneous lines and tagged entries with the same name add up.
+    const sumTagged = (list, side, it) => sumF(list.filter(d => normalizeGroupKey(ptNameOf(d, side)) === normalizeGroupKey(it.label)), amt);
+    const ptNames = [];
+    ptItems.map(it => ({ side: it.side, label: it.label || it.key, taggedBy: it.taggedBy && it.taggedBy.name || '', taggedAt: it.taggedAt || '' }))
+      .concat(ptEntries.filter(e => e && e.side && e.id).map(e => ({ side: e.side, label: String(e.label || 'Pass-through'), taggedBy: e.taggedBy && e.taggedBy.name || '', taggedAt: e.taggedAt || '' })))
+      .forEach(r => { if (!ptNames.some(x => x.side === r.side && normalizeGroupKey(x.label) === normalizeGroupKey(r.label))) ptNames.push(r); });
+    const ptRows = ptNames.map(it => ({ ...it,
       sel: sumTagged(it.side === 'income' ? st.fInc : st.fExp, it.side, it), ytd: sumTagged(it.side === 'income' ? stYtd.fInc : stYtd.fExp, it.side, it)
     }));
     const ptSum = (side, f) => sumF(ptRows.filter(r => r.side === side), f);
     // all-time, through today (feeds the Liquidity "earmarked cash" row)
     const tillToday = d => d.date && new Date(d.date) <= new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
-    const ptToday = ptItems.length ? sumF(incomeData.filter(isGeneralFundIncome).filter(tillToday).filter(d => isPT(d, 'income')), amt) - sumF(expenseData.filter(isGeneralFundExpense).filter(tillToday).filter(d => isPT(d, 'expense')), amt) : 0;
+    const ptToday = (ptItems.length || ptEntryLabel.size) ? sumF(incomeData.filter(isGeneralFundIncome).filter(tillToday).filter(d => isPT(d, 'income')), amt) - sumF(expenseData.filter(isGeneralFundExpense).filter(tillToday).filter(d => isPT(d, 'expense')), amt) : 0;
     kpi.passThrough = {
       lines: { income: miscLines(st.fInc, 'income'), expense: miscLines(st.fExp, 'expense') }, rows: ptRows,
       collectedSel: ptSum('income', r => r.sel), remittedSel: ptSum('expense', r => r.sel), collectedYtd: ptSum('income', r => r.ytd), remittedYtd: ptSum('expense', r => r.ytd),
-      toRemitToday: Math.max(0, ptToday), hasItems: ptItems.length > 0, canEdit: kpi.role === 'Treasurer'
+      toRemitToday: Math.max(0, ptToday), hasItems: ptItems.length > 0 || ptEntryLabel.size > 0, canEdit: kpi.role === 'Treasurer'
     };
     kpi.passThrough.toRemitSel = kpi.passThrough.collectedSel - kpi.passThrough.remittedSel;
     kpi.passThrough.toRemitYtd = kpi.passThrough.collectedYtd - kpi.passThrough.remittedYtd;

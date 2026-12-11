@@ -891,6 +891,12 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   const PT_EXP_MAIN = 'Pass-through Remittances';
   let passThroughKeys = new Set();
   const isPassThroughLabel = (side, label) => passThroughKeys.size > 0 && passThroughKeys.has(side + '|' + normalizeGroupKey(label));
+  // Entry-by-entry tags (settings/passThroughItems.entries = [{ side, id, label }]): an entry recorded on ANY line - a
+  // special offering or its remittance on a budgeted line - moves to the pass-through heading under its tag name (same
+  // amount; it leaves its budget line's actual). Totals, Ending Balance and the reconciliation never change.
+  let passThroughEntryLabels = new Map(); // side#docId -> pass-through name
+  const passThroughEntryLabel = (side, d) => (passThroughEntryLabels.size > 0 && d && d.id && passThroughEntryLabels.get(side + '#' + d.id)) || '';
+  const hasPassThroughTags = () => passThroughKeys.size > 0 || passThroughEntryLabels.size > 0;
   let reviewIncGroups = null; // set by buildIncGroups(fInc) each render; entries kept per sub-line
   let reviewExpGroups = null; // set by buildExpGroups(fExp) each render; entries kept per sub-line
   let reviewIncLineEntries = {}; // 'inc|main|subKey' -> income docs for that displayed line
@@ -1341,8 +1347,10 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
   db.collection('settings').doc('passThroughItems').get().then(s => {
     const items = s.exists && Array.isArray(s.data().items) ? s.data().items : [];
-    if (!items.length) return;
+    const entries = s.exists && Array.isArray(s.data().entries) ? s.data().entries : [];
+    if (!items.length && !entries.length) return;
     passThroughKeys = new Set(items.filter(i => i && i.side).map(i => i.side + '|' + normalizeGroupKey(i.key || i.label)));
+    passThroughEntryLabels = new Map(entries.filter(e => e && e.side && e.id).map(e => [e.side + '#' + e.id, String(e.label || 'Pass-through')]));
     render();
   }).catch(err => console.warn('Pass-through items unavailable', err && err.message));
 
@@ -2376,7 +2384,9 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       }
 
       // Tagged pass-through line: same amounts, own heading (see passThroughKeys).
-      if (finalMain === MISC_MAIN && isPassThroughLabel('income', sub)) finalMain = PT_INC_MAIN;
+      const ptEntryInc = passThroughEntryLabel('income', d);
+      if (ptEntryInc) { finalMain = PT_INC_MAIN; sub = ptEntryInc; }
+      else if (finalMain === MISC_MAIN && isPassThroughLabel('income', sub)) finalMain = PT_INC_MAIN;
       if (!incGroups[finalMain]) incGroups[finalMain] = { t: 0, s: {}, sLabels: {} };
       const group = incGroups[finalMain];
       // Miscellaneous sub-labels merge case/whitespace-insensitively so near
@@ -2419,7 +2429,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     // Pass-through collections still to be remitted: collected - remitted, cumulative through the period end (only
     // computed when something is tagged; no tags = nothing below changes).
     let ptStillToRemit = 0, ptExpInPeriod = false;
-    if (passThroughKeys.size > 0) {
+    if (hasPassThroughTags()) {
       const upToEnd = d => d.date && new Date(d.date) <= periodEndDate;
       const cumIn = buildIncGroups(incomeData.filter(upToEnd).filter(isGeneralFundIncome))[PT_INC_MAIN];
       const cumOut = buildExpGroups(expenseData.filter(upToEnd).filter(isGeneralFundExpense))[PT_EXP_MAIN];
@@ -2612,7 +2622,9 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       }
 
       // Tagged pass-through remittance: same amounts, own heading (see passThroughKeys).
-      if (main === MISC_MAIN && isPassThroughLabel('expense', sub)) main = PT_EXP_MAIN;
+      const ptEntryExp = passThroughEntryLabel('expense', d);
+      if (ptEntryExp) { main = PT_EXP_MAIN; sub = ptEntryExp; }
+      else if (main === MISC_MAIN && isPassThroughLabel('expense', sub)) main = PT_EXP_MAIN;
       if (!expGroups[main]) expGroups[main] = { total: 0, subs: {}, subLabels: {}, subCounts: {}, subEntries: {} };
       const group = expGroups[main];
       const subKey = (main === MISC_MAIN || main === PT_EXP_MAIN) ? (normalizeGroupKey(sub) || 'other unbudgeted') : sub;

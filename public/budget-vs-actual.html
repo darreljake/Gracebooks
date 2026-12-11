@@ -722,6 +722,20 @@
 
   let actualIncome = [];
   let actualExpense = [];
+  // Pass-through ENTRY tags (settings/passThroughItems.entries, managed in the Setup Budget pass-through card): a tagged
+  // income/expense entry is money collected only to be remitted, so it leaves every budget line's actual here, exactly as
+  // it leaves the budget columns in print-report.html. Read once; a failed read = nothing excluded.
+  let rawActualIncome = null, rawActualExpense = null;
+  let ptEntrySkip = { income: new Set(), expense: new Set() };
+  function applyPtEntrySkip(entries) {
+    if (Array.isArray(entries)) {
+      ptEntrySkip = { income: new Set(), expense: new Set() };
+      entries.forEach(e => { if (e && e.id && ptEntrySkip[e.side]) ptEntrySkip[e.side].add(e.id); });
+    }
+    if (rawActualIncome) actualIncome = rawActualIncome.filter(d => !ptEntrySkip.income.has(d._docId));
+    if (rawActualExpense) actualExpense = rawActualExpense.filter(d => !ptEntrySkip.expense.has(d._docId));
+  }
+  window.gbApplyPassThroughEntries = entries => { applyPtEntrySkip(entries); renderAll(); };
   let currentPeriod = 'monthly';
   let collapsedGroups = { income: new Set(), expense: new Set() }; 
   let collapsedBva = { income: new Set(), expense: new Set() }; 
@@ -750,7 +764,7 @@
 
     // Exclude transfers and Building Fund from income/expenses - they're in separate collections/restricted funds
     db.collection("income").get().then(s => { 
-      actualIncome = s.docs.map(d=>d.data()).filter(d => {
+      rawActualIncome = s.docs.map(d=>({ ...d.data(), _docId: d.id })).filter(d => {
         // Skip transfers
         if (d.type === 'transfer') return false;
         // Skip Special Project funding; project transparency is handled in the project ledger.
@@ -760,6 +774,7 @@
             (d.budgetCategory || '').toLowerCase().includes('building fund')) return false;
         return true;
       });
+      applyPtEntrySkip();
       renderAll(); 
     });
     db.collection("expenses").get().then(s => {
@@ -770,9 +785,14 @@
       // of Cash on Hand / Cash in Bank (see helper above). The live-cash figures
       // below read the raw expenses collection, so real cash movement out of any
       // fund still shows there.
-      actualExpense = s.docs.map(d=>d.data()).filter(d => d.type !== 'transfer' && d.type !== 'deduction-payment' && isReportableSpecialProjectExpense(d));
+      rawActualExpense = s.docs.map(d=>({ ...d.data(), _docId: d.id })).filter(d => d.type !== 'transfer' && d.type !== 'deduction-payment' && isReportableSpecialProjectExpense(d));
+      applyPtEntrySkip();
       renderAll();
     });
+    db.collection("settings").doc("passThroughItems").get().then(doc => {
+      const entries = doc.exists && Array.isArray(doc.data().entries) ? doc.data().entries : [];
+      if (entries.length) { applyPtEntrySkip(entries); renderAll(); }
+    }).catch(err => console.warn('Pass-through entries unavailable', err && err.message));
 
     fetchLiveAvailableOperatingCash();
   }
@@ -2641,6 +2661,7 @@
       if (mo >= 1 && mo <= 12 && !x.months.includes(mo)) x.months.push(mo);
     };
     incomeData.map(dflt).filter(inYear).filter(isGeneralFundIncome).forEach(d => {
+      if (entryTagOf('income', d.id)) return;            // tagged entry by entry: its own pass-through name, not a Misc line
       if (classifyIncome(d, S).main !== MISC_MAIN) return;
       const memberName = resolveMemberName(d);
       let label = pickMiscLabel([(d.budgetCategory || d.category || '').trim(), d.budgetDetails, d.notes, { text: isRealPayerName(memberName) ? memberName : '' }, (d.type || '').trim()], '');
@@ -2648,6 +2669,7 @@
       add('income', label, d);
     });
     expenseData.map(dflt).filter(inYear).filter(isGeneralFundExpense).forEach(d => {
+      if (entryTagOf('expense', d.id)) return;
       if (classifyExpense(d, S).main !== MISC_MAIN) return;
       add('expense', pickMiscLabel([d.sub, d.notes, d.payee, (d.category || '').trim()], 'Other Unbudgeted'), d);
     });
@@ -2678,7 +2700,117 @@
     allIncomeData = income.map(dflt).filter(d => !d.isSpecialProject && !isDuplicateCashAdvanceReturn(d));
     incomeData = allIncomeData.filter(d => d.type !== 'transfer' && !d.isSpecialProject);
     raw = { items: pt && Array.isArray(pt.items) ? pt.items.slice() : [] };
+    setEntries(pt && Array.isArray(pt.entries) ? pt.entries.slice() : []);
     loaded = true; loading = false; render();
+  }
+
+  // ── Entry-by-entry tags: settings/passThroughItems.entries = [{ side, id, label, taggedAt, taggedBy }] ──
+  // For a special offering (or its remittance) recorded on a BUDGETED line, which the line list above cannot show.
+  // print-report.html, council-dashboard.html and this page's own Budget vs Actual tables read the same entries.
+  let entryTags = new Map();                                    // side#id -> label
+  const entryTagOf = (side, id) => (id && entryTags.get(side + '#' + id)) || '';
+  function setEntries(list) {
+    raw.entries = list;
+    entryTags = new Map(list.filter(e => e && e.side && e.id).map(e => [e.side + '#' + e.id, e.label || 'Pass-through']));
+    if (typeof window.gbApplyPassThroughEntries === 'function') window.gbApplyPassThroughEntries(list);
+  }
+  const es = { side: 'expense', q: '', sel: new Set() };       // entry tagger UI state
+  const MAX_ROWS = 300;
+  const entryLine = d => String(d.category || d.budgetCategory || d.type || '').trim();
+  const entryWhat = (d, side) => (side === 'income'
+    ? [isRealPayerName(resolveMemberName(d)) ? resolveMemberName(d) : '', d.budgetDetails, d.notes, d.type]
+    : [d.sub, d.payrollParticulars, d.payee, d.notes]).map(v => String(v || '').trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
+  function entryCandidates(year) {
+    const list = es.side === 'income' ? incomeData.filter(isGeneralFundIncome) : expenseData.filter(isGeneralFundExpense);
+    const q = es.q.trim().toLowerCase();
+    return list.filter(d => String(d.date).slice(0, 4) === String(year))
+      .filter(d => !q || [d.date, entryLine(d), entryWhat(d, es.side), entryTagOf(es.side, d.id), String(d.amount)].join(' ').toLowerCase().includes(q))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  function renderEntryList() {
+    const box = $('pt-elist'); if (!box || !loaded) return;
+    const year = (typeof currentYear !== 'undefined') ? currentYear : new Date().getFullYear();
+    const all = entryCandidates(year), rows = all.slice(0, MAX_ROWS);
+    box.innerHTML = rows.length ? `<table class="pt-t"><thead><tr><th></th><th>Date</th><th>Line</th><th>Details</th><th class="n">Amount</th><th>Pass-through</th></tr></thead><tbody>${rows.map(d => {
+      const tg = entryTagOf(es.side, d.id);
+      return `<tr><td><input type="checkbox" data-pe-id="${escapeHtml(d.id)}"${es.sel.has(d.id) ? ' checked' : ''}></td><td style="white-space:nowrap">${escapeHtml(String(d.date).slice(0, 10))}</td><td>${escapeHtml(entryLine(d))}</td><td>${escapeHtml(entryWhat(d, es.side))}</td><td class="n">${money(d.amount)}</td><td>${tg ? `<span class="pt-chip">${escapeHtml(tg)}</span>` : ''}</td></tr>`;
+    }).join('')}</tbody></table>${all.length > MAX_ROWS ? `<div class="pt-note">Showing the latest ${MAX_ROWS} of ${all.length} entries - type in the search box to narrow it down.</div>` : ''}` : `<div class="pt-note">No ${es.side} entries in ${year} match.</div>`;
+    const c = $('pt-e-count'); if (c) c.textContent = es.sel.size ? `${es.sel.size} selected` : '';
+  }
+  // Per pass-through name, the selected year: collected (income) vs remitted (expense), from line tags AND entry tags.
+  function nameSummaryHtml(year) {
+    const S = buildBudgetStructure(), g = {};
+    const lineLabel = new Map(raw.items.map(i => [i.side + '|' + normalizeGroupKey(i.key || i.label), i.label || i.key]));
+    const put = (label, side, amt) => { const k = normalizeGroupKey(label), x = g[k] || (g[k] = { label, income: 0, expense: 0 }); x[side] += amt; };
+    const inYear = d => String(d.date).slice(0, 4) === String(year);
+    incomeData.filter(isGeneralFundIncome).filter(inYear).forEach(d => {
+      const et = entryTagOf('income', d.id); if (et) return put(et, 'income', parseFloat(d.amount || 0));
+      if (classifyIncome(d, S).main !== MISC_MAIN) return;
+      const memberName = resolveMemberName(d);
+      const label = pickMiscLabel([(d.budgetCategory || d.category || '').trim(), d.budgetDetails, d.notes, { text: isRealPayerName(memberName) ? memberName : '' }, (d.type || '').trim()], '') || 'Other Unbudgeted Income (no details recorded)';
+      const tl = lineLabel.get('income|' + normalizeGroupKey(label)); if (tl) put(tl, 'income', parseFloat(d.amount || 0));
+    });
+    expenseData.filter(isGeneralFundExpense).filter(inYear).forEach(d => {
+      const et = entryTagOf('expense', d.id); if (et) return put(et, 'expense', parseFloat(d.amount || 0));
+      if (classifyExpense(d, S).main !== MISC_MAIN) return;
+      const label = pickMiscLabel([d.sub, d.notes, d.payee, (d.category || '').trim()], 'Other Unbudgeted');
+      const tl = lineLabel.get('expense|' + normalizeGroupKey(label)); if (tl) put(tl, 'expense', parseFloat(d.amount || 0));
+    });
+    const rows = Object.values(g).sort((a, b) => a.label.localeCompare(b.label));
+    if (!rows.length) return '<div class="pt-note">Nothing tagged in this year yet.</div>';
+    const tot = rows.reduce((t, r) => ({ income: t.income + r.income, expense: t.expense + r.expense }), { income: 0, expense: 0 });
+    const diff = r => { const v = r.income - r.expense; return `<span style="color:${Math.abs(v) < 0.005 ? '#1e8449' : (v > 0 ? '#b03a2e' : '#8a6d00')};font-weight:700">${money(v)}</span>`; };
+    return `<table class="pt-t"><thead><tr><th>Name</th><th class="n">Collected</th><th class="n">Remitted</th><th class="n">Still to remit</th></tr></thead><tbody>${rows.map(r => `<tr><td>${escapeHtml(r.label)}</td><td class="n">${money(r.income)}</td><td class="n">${money(r.expense)}</td><td class="n">${diff(r)}</td></tr>`).join('')}<tr style="font-weight:700"><td>Total</td><td class="n">${money(tot.income)}</td><td class="n">${money(tot.expense)}</td><td class="n">${diff(tot)}</td></tr></tbody></table><div class="pt-note" style="margin-top:4px">A name collected and remitted in different years shows a difference in each year; the Print Report's "Still to remit" is cumulative.</div>`;
+  }
+  function entrySectionHtml(year) {
+    const names = [...new Set(raw.items.map(i => i.label || i.key).concat(raw.entries.map(e => e.label)).filter(Boolean))].sort();
+    return `<h5 style="margin-top:18px">Tag specific entries (any line)</h5>
+      <p class="pt-note" style="margin-bottom:8px">For a special offering, or its remittance, recorded on a budgeted line, so it is not in the lists above. Give the collection and its remittance the <b>same name</b> (e.g. "Christmas Offering") so the Print Report and Council Dashboard can show what is still to remit. A tagged entry leaves its budget line's actual and % used; Total receipts, disbursements and the Ending Balance never change.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <select id="pt-e-side" style="padding:6px;border-radius:6px;border:1px solid #ccc"><option value="income"${es.side === 'income' ? ' selected' : ''}>Income (collected)</option><option value="expense"${es.side === 'expense' ? ' selected' : ''}>Expense (remitted)</option></select>
+        <input id="pt-e-q" type="search" value="${escapeHtml(es.q)}" placeholder="Search date, line, payee, notes, amount..." style="flex:1;min-width:200px;padding:6px;border-radius:6px;border:1px solid #ccc">
+      </div>
+      <div id="pt-elist" style="max-height:380px;overflow:auto;border:1px solid #f1f1f1;border-radius:6px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <input id="pt-e-label" list="pt-e-names" placeholder="Pass-through name, e.g. Christmas Offering" style="flex:1;min-width:200px;padding:6px;border-radius:6px;border:1px solid #ccc">
+        <datalist id="pt-e-names">${names.map(n => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
+        <button type="button" class="pt-btn" data-pe="tag">Tag selected</button>
+        <button type="button" class="pt-btn" data-pe="untag">Remove tag from selected</button>
+        <button type="button" class="pt-btn" data-pe="clear" style="border-color:#999;color:#555">Clear selection</button>
+        <span id="pt-e-count" class="pt-note"></span>
+      </div>
+      <h5 style="margin-top:16px">Pass-through by name, ${year}</h5>
+      ${nameSummaryHtml(year)}`;
+  }
+  async function changeEntries(mode) {
+    if (!isTreasurer()) return;
+    const side = es.side, ids = [...es.sel];
+    if (!ids.length) { alert('Tick at least one entry first.'); return; }
+    const label = String(($('pt-e-label') || {}).value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (mode === 'tag' && !label) { alert('Type a pass-through name first (e.g. Christmas Offering).'); return; }
+    if (mode === 'tag' && !confirm(`Tag ${ids.length} ${side} entr${ids.length === 1 ? 'y' : 'ies'} as pass-through "${label}"?\n\nThey leave their budget line's actual and % used, and show under the pass-through headings in the Print Report. Total receipts, disbursements and the Ending Balance do not change.`)) return;
+    if (mode === 'untag' && !confirm(`Remove the pass-through tag from ${ids.length} ${side} entr${ids.length === 1 ? 'y' : 'ies'}?`)) return;
+    const user = firebase.auth().currentUser, iso = new Date().toISOString(), who = { uid: user ? user.uid : '', name: activeUserProfile.name };
+    const ref = db.collection('settings').doc('passThroughItems');
+    let entries = [], changedBefore = [], changedAfter = [];
+    try {
+      await db.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        const data = snap.exists ? snap.data() : {};
+        entries = Array.isArray(data.entries) ? data.entries.slice() : [];
+        changedBefore = entries.filter(e => e.side === side && ids.includes(e.id));
+        entries = entries.filter(e => !(e.side === side && ids.includes(e.id)));
+        changedAfter = mode === 'tag' ? ids.map(id => ({ side, id, label, taggedAt: iso, taggedBy: who })) : [];
+        entries = entries.concat(changedAfter);
+        tx.set(ref, { ...data, items: Array.isArray(data.items) ? data.items : [], entries, updatedAt: iso, updatedBy: who });
+      });
+      const user2 = firebase.auth().currentUser;
+      await db.collection('auditLogs').add({ action: mode === 'tag' ? 'pass_through_entries_tagged' : 'pass_through_entries_untagged', collection: 'settings', docId: 'passThroughItems',
+        summary: mode === 'tag' ? `Tagged ${ids.length} ${side} entr${ids.length === 1 ? 'y' : 'ies'} as pass-through "${label}"` : `Removed the pass-through tag from ${ids.length} ${side} entr${ids.length === 1 ? 'y' : 'ies'}`,
+        before: { entries: changedBefore }, after: { entries: changedAfter },
+        actorUid: user2 ? user2.uid : '', actorEmail: user2 ? user2.email : '', actorName: activeUserProfile.name, actorRole: activeUserProfile.role, createdAt: iso });
+      es.sel.clear(); setEntries(entries); render();
+    } catch (err) { console.error(err); alert('Could not update the pass-through entries. Please try again.'); }
   }
 
   const isTagged = (side, key) => raw.items.some(i => i.side === side && normalizeGroupKey(i.key || i.label) === key);
@@ -2691,7 +2823,8 @@
       return `<tr><td>${escapeHtml(l.label)}${tg ? ' <span class="pt-chip">pass-through</span>' : ''}</td><td class="n">${money(l.amount)}</td><td class="n">${l.entries}</td><td class="n"><button type="button" class="pt-btn" data-pt="${tg ? 'untag' : 'tag'}" data-side="${side}" data-key="${escapeHtml(l.key)}" data-label="${escapeHtml(l.label)}">${tg ? 'Untag' : 'Mark as pass-through'}</button></td></tr>`;
     }).join('')}</tbody></table>` : `<div class="pt-note">No Miscellaneous (Unbudgeted) ${side} lines in ${year}.</div>`}</div>`;
     const tagged = raw.items.length ? `<table class="pt-t"><thead><tr><th>Tagged item</th><th>Side</th><th>Tagged</th><th></th></tr></thead><tbody>${raw.items.map(i => `<tr><td>${escapeHtml(i.label || i.key)}</td><td>${i.side === 'income' ? 'Income (collected)' : 'Expense (remitted)'}</td><td>${escapeHtml((i.taggedBy && i.taggedBy.name) || '')}${i.taggedAt ? ' · ' + escapeHtml(String(i.taggedAt).slice(0, 10)) : ''}</td><td class="n"><button type="button" class="pt-btn" data-pt="untag" data-side="${escapeHtml(i.side)}" data-key="${escapeHtml(normalizeGroupKey(i.key || i.label))}" data-label="${escapeHtml(i.label || i.key)}">Untag</button></td></tr>`).join('')}</tbody></table>` : '<div class="pt-note">Nothing is tagged yet.</div>';
-    body.innerHTML = `<div class="pt-grid">${table('Unbudgeted income', 'income', res.income)}${table('Unbudgeted spending', 'expense', res.expense)}</div><h5 style="margin-top:14px">Currently tagged</h5>${tagged}`;
+    body.innerHTML = `<div class="pt-grid">${table('Unbudgeted income', 'income', res.income)}${table('Unbudgeted spending', 'expense', res.expense)}</div><h5 style="margin-top:14px">Currently tagged</h5>${tagged}${entrySectionHtml(year)}`;
+    renderEntryList();
   }
 
   async function writeAudit(action, before, after, summary) {
@@ -2717,7 +2850,7 @@
         if (mode === 'tag') { if (idx < 0) items.push({ side, key, label, taggedAt: iso, taggedBy: who }); }
         else if (idx >= 0) items.splice(idx, 1);
         after = items;
-        tx.set(ref, { items, updatedAt: iso, updatedBy: who });
+        tx.set(ref, { ...(snap.exists ? snap.data() : {}), items, updatedAt: iso, updatedBy: who }); // keeps the entry tags
       });
       await writeAudit(mode === 'tag' ? 'pass_through_tagged' : 'pass_through_untagged', before, after, `${mode === 'tag' ? 'Marked' : 'Unmarked'} ${side} line "${label}" ${mode === 'tag' ? 'as' : 'from'} pass-through`);
       raw.items = after; render();
@@ -2737,7 +2870,18 @@
     const tabBtn = document.querySelector('button.tab-btn[onclick*="tab-setup"]');
     if (tabBtn) tabBtn.addEventListener('click', () => load());
     const yr = $('sel-year'); if (yr) yr.addEventListener('change', () => setTimeout(render, 0));
-    $('pt-card').addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[data-pt]'); if (b) change(b.dataset.pt, b.dataset.side, b.dataset.key, b.dataset.label); });
+    $('pt-card').addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('button[data-pt]'); if (b) return change(b.dataset.pt, b.dataset.side, b.dataset.key, b.dataset.label);
+      const pe = e.target.closest && e.target.closest('button[data-pe]');
+      if (pe) { if (pe.dataset.pe === 'clear') { es.sel.clear(); renderEntryList(); } else changeEntries(pe.dataset.pe); }
+    });
+    $('pt-card').addEventListener('change', e => {
+      const t = e.target;
+      if (t && t.matches && t.matches('input[data-pe-id]')) { if (t.checked) es.sel.add(t.dataset.peId); else es.sel.delete(t.dataset.peId); const c = $('pt-e-count'); if (c) c.textContent = es.sel.size ? `${es.sel.size} selected` : ''; }
+      else if (t && t.id === 'pt-e-side') { es.side = t.value; es.sel.clear(); renderEntryList(); }
+    });
+    let qTimer = null;
+    $('pt-card').addEventListener('input', e => { if (e.target && e.target.id === 'pt-e-q') { es.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(renderEntryList, 200); } });
   }
   window.graceBooksAuthReady.then(boot);
 })();
