@@ -77,6 +77,7 @@ Full detail for each feature lives in **`FEATURE-NOTES.md`** (one section per he
 - Council Dashboard (`council-dashboard.html`)
 - Budget vs Actual — Cash Budget tab (`budget-vs-actual.html`)
 - Special Projects — proceeds postings (`special-projects.html`)
+- Smart Monthly Payroll (`expenses.html`)
 - Receipt Recovery (`receipt-recovery.html`)
 - Shared JS beyond `auth.js`
 - Report workflow
