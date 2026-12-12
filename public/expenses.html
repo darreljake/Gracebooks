@@ -215,13 +215,16 @@
         <div class="form-group" style="flex: 0.5;">
           <button onclick="generateSmartSchedule()" style="width:100%; padding:10px 12px; background:#2980b9; color:white; border:none; border-radius:6px; font-weight:600; cursor:pointer; font-size:14px; font-family:'Poppins', sans-serif;">⚡ Generate</button>
         </div>
+        <div class="form-group" style="flex: 0.6;">
+          <button onclick="addThirteenthMonthRows()" style="width:100%; padding:10px 12px; background:#2980b9; color:white; border:none; border-radius:6px; font-weight:600; cursor:pointer; font-size:14px; font-family:'Poppins', sans-serif;">➕ 13th Month Pay</button>
+        </div>
       </div>
       
       <div class="pr-table-wrap">
         <table class="pr-table" id="pr-table">
           <thead>
             <tr>
-              <th class="chk-col">✔</th>
+              <th class="chk-col"><input type="checkbox" id="pr-chk-all" checked onchange="toggleAllPrRows(this.checked)" title="Select All" style="width:16px; height:16px; cursor:pointer; accent-color:#fff;"></th>
               <th style="width: 60px;">Wk</th>
               <th style="width: 140px;">Date (Sun)</th>
               <th style="width: 160px;">Role/Type</th>
@@ -1083,10 +1086,21 @@
   function findBudgetCategory(role, type) {
       let mainKey = role === 'Pastor' ? "Administrative Pastor" : role === 'Deaconess' ? "Deaconess" : "Personnel and paid staff";
       let matchedMainCat = Object.keys(dynamicCategories).find(k => k.toLowerCase().includes(mainKey.toLowerCase()));
-      if (!matchedMainCat) return "";
 
+      let tLower = String(type || '').toLowerCase();
+      if (tLower.includes('13th')) {
+          // A 13th-month/bonus line under the staff's own account, else a main
+          // account named for the 13th month; otherwise left for the Treasurer
+          // to pick (never another staff member's account).
+          const is13 = o => { let d = o.display.toLowerCase(); return d.includes('13th') || d.includes('bonus'); };
+          let own = matchedMainCat ? dynamicCategories[matchedMainCat].find(is13) : null;
+          if (own) return own.fullKey;
+          let main13 = Object.keys(dynamicCategories).find(k => k.toLowerCase().includes('13th'));
+          if (main13 && dynamicCategories[main13].length) return (dynamicCategories[main13].find(is13) || dynamicCategories[main13][0]).fullKey;
+          return "";
+      }
+      if (!matchedMainCat) return "";
       let options = dynamicCategories[matchedMainCat];
-      let tLower = type.toLowerCase();
       
       if (tLower.includes('pag-ibig') || tLower.includes('hdmf')) {
           let match = options.find(o => { let d = o.display.toLowerCase(); return d.includes('hdmf') || d.includes('pagibig') || d.includes('pag-ibig'); });
@@ -1103,50 +1117,50 @@
       return match ? match.fullKey : "";
   }
 
-  function generateSmartSchedule() {
-      const monthStr = document.getElementById('pr-month').value;
-      const aw = parseInt(document.getElementById('pr-allowance-week').value);
-      if(!monthStr) return alert("Please select a Payroll Month!");
+  // Rows currently shown in the Smart Payroll table, in TABLE order (index i
+  // matches the pr-*-i inputs). Save and "Save as Default Template" read this,
+  // not defaultPayrollTemplate, which is in template (unsorted) order.
+  let prRows = [];
+  const PR_ROLES = ['Pastor', 'Deaconess', 'Admin'];
 
-      let generatedRows = defaultPayrollTemplate.map(row => {
-          let computedW = row.w === 'aw' ? aw : parseInt(row.w);
-          return { ...row, originalW: row.w, computedW: computedW };
-      });
-      generatedRows.sort((a,b) => a.computedW - b.computedW);
+  function isThirteenthType(type) { return /13th/i.test(String(type || '')); }
 
-      const tbody = document.getElementById('pr-body');
-      let html = '';
-
-      generatedRows.forEach((r, i) => {
-          let catKey = findBudgetCategory(r.e, r.t);
-          
-          let dropDownHTML = `<option value="">⚠️ Select...</option>`;
-          Object.keys(dynamicCategories).sort().forEach(mainCat => {
-              dropDownHTML += `<optgroup label="${mainCat}">`;
-              dynamicCategories[mainCat].forEach(sub => {
-                  let sel = (sub.fullKey === catKey) ? "selected" : "";
-                  dropDownHTML += `<option value="${sub.fullKey}" ${sel}>${sub.display}</option>`;
-              });
-              dropDownHTML += `</optgroup>`;
+  function prCategoryOptions(catKey) {
+      let dropDownHTML = `<option value="">⚠️ Select...</option>`;
+      Object.keys(dynamicCategories).sort().forEach(mainCat => {
+          dropDownHTML += `<optgroup label="${escapeHtml(mainCat)}">`;
+          dynamicCategories[mainCat].forEach(sub => {
+              let sel = (sub.fullKey === catKey) ? "selected" : "";
+              dropDownHTML += `<option value="${escapeHtml(sub.fullKey)}" ${sel}>${escapeHtml(sub.display)}</option>`;
           });
+          dropDownHTML += `</optgroup>`;
+      });
+      return dropDownHTML;
+  }
 
-          let suggestedDate = getSuggestedDate(monthStr, r.computedW); 
-          let isBenefitRow = r.t.includes('Share') ? 'row-benefit' : '';
-          
-          html += `
+  function buildPayrollRowHtml(r, i, monthStr) {
+      let catKey = findBudgetCategory(r.e, r.t);
+      let suggestedDate = getSuggestedDate(monthStr, r.computedW);
+      let isBenefitRow = String(r.t).includes('Share') ? 'row-benefit' : '';
+      let roleOpts = PR_ROLES.concat(PR_ROLES.includes(r.e) ? [] : [r.e])
+          .map(x => `<option value="${escapeHtml(x)}" ${x === r.e ? 'selected' : ''}>${escapeHtml(x)}</option>`).join('');
+      return `
           <tr class="${isBenefitRow}">
-            <td class="chk-col"><input type="checkbox" id="pr-chk-${i}" checked style="width:16px; height:16px; cursor:pointer; accent-color:#27ae60;"></td>
-            <td><input type="number" id="pr-wk-${i}" value="${r.computedW}" style="text-align:center;"></td>
+            <td class="chk-col"><input type="checkbox" id="pr-chk-${i}" class="pr-row-chk" checked onchange="syncPrSelectAll()" style="width:16px; height:16px; cursor:pointer; accent-color:#27ae60;"></td>
+            <td><input type="number" id="pr-wk-${i}" value="${escapeHtml(r.computedW)}" style="text-align:center;"></td>
             <td><input type="date" id="pr-date-${i}" value="${suggestedDate}"></td>
-            <td><strong>${r.e}</strong><br><span style="font-size:11px; color:#555;">${r.t}</span></td>
-            <td><select id="pr-cat-${i}">${dropDownHTML}</select></td>
-            <td><input type="number" class="input-gross" id="pr-g-${i}" value="${r.g}"></td>
-            <td><input type="number" id="pr-t-${i}" value="${r.tithe}" ${isBenefitRow ? 'disabled' : ''}></td>
-            <td><input type="number" id="pr-s-${i}" value="${r.sss}" ${isBenefitRow ? 'disabled' : ''}></td>
+            <td>
+              <select id="pr-role-${i}" onchange="onPrRoleTypeChange(${i})" style="margin-bottom:4px;">${roleOpts}</select>
+              <input type="text" id="pr-type-${i}" value="${escapeHtml(r.t)}" onchange="onPrRoleTypeChange(${i})" style="font-size:11px; font-weight:400; color:#555;">
+            </td>
+            <td><select id="pr-cat-${i}">${prCategoryOptions(catKey)}</select></td>
+            <td><input type="number" class="input-gross" id="pr-g-${i}" value="${Number(r.g) || 0}"></td>
+            <td><input type="number" id="pr-t-${i}" value="${Number(r.tithe) || 0}" ${isBenefitRow ? 'disabled' : ''}></td>
+            <td><input type="number" id="pr-s-${i}" value="${Number(r.sss) || 0}" ${isBenefitRow ? 'disabled' : ''}></td>
             <td>
               <div style="display:flex; gap:4px;">
-                  <input type="text" id="pr-odn-${i}" value="${r.odName||''}" placeholder="Ded. Name" style="flex:1;">
-                  <input type="number" id="pr-oda-${i}" value="${r.odAmt||0}" style="flex:1;">
+                  <input type="text" id="pr-odn-${i}" value="${escapeHtml(r.odName || '')}" placeholder="Ded. Name" style="flex:1;">
+                  <input type="number" id="pr-oda-${i}" value="${Number(r.odAmt) || 0}" style="flex:1;">
               </div>
             </td>
             <td>
@@ -1156,8 +1170,79 @@
               </select>
             </td>
           </tr>`;
+  }
+
+  function generateSmartSchedule() {
+      const monthStr = document.getElementById('pr-month').value;
+      const aw = parseInt(document.getElementById('pr-allowance-week').value);
+      if(!monthStr) return alert("Please select a Payroll Month!");
+
+      prRows = defaultPayrollTemplate.map(row => {
+          let computedW = row.w === 'aw' ? aw : parseInt(row.w);
+          return { ...row, originalW: row.w, computedW: computedW };
       });
-      tbody.innerHTML = html;
+      prRows.sort((a,b) => a.computedW - b.computedW);
+
+      document.getElementById('pr-body').innerHTML = prRows.map((r, i) => buildPayrollRowHtml(r, i, monthStr)).join('');
+      syncPrSelectAll();
+  }
+
+  // Adds one 13th Month Pay row per staff role to the generated table (edits
+  // already typed in the other rows are kept). Default gross = the role's
+  // monthly Salary in the template; default tithe = that salary's tithe, so a
+  // staff with no tithe on salary starts at 0 - either can be edited per row.
+  function addThirteenthMonthRows() {
+      const monthStr = document.getElementById('pr-month').value;
+      if (!monthStr) return alert("Please select a Payroll Month!");
+      if (!prRows.length) generateSmartSchedule();
+      const aw = parseInt(document.getElementById('pr-allowance-week').value);
+      const existing = new Set(prRows.map((r, i) => {
+          const role = document.getElementById(`pr-role-${i}`)?.value || r.e;
+          const type = document.getElementById(`pr-type-${i}`)?.value || r.t;
+          return isThirteenthType(type) ? role : null;
+      }).filter(Boolean));
+      const roles = [];
+      defaultPayrollTemplate.forEach(r => { if (r.t === 'Salary' && !roles.includes(r.e)) roles.push(r.e); });
+      PR_ROLES.forEach(x => { if (!roles.includes(x)) roles.push(x); });
+      const tbody = document.getElementById('pr-body');
+      let added = 0;
+      roles.forEach(role => {
+          if (existing.has(role)) return;
+          const salaries = defaultPayrollTemplate.filter(r => r.e === role && r.t === 'Salary');
+          const row = {
+              w: aw, e: role, t: '13th Month Pay',
+              g: salaries.reduce((s, r) => s + (Number(r.g) || 0), 0),
+              tithe: salaries.reduce((s, r) => s + (Number(r.tithe) || 0), 0),
+              sss: 0, odName: '', odAmt: 0,
+              originalW: aw, computedW: aw, is13thMonth: true
+          };
+          const i = prRows.length;
+          prRows.push(row);
+          tbody.insertAdjacentHTML('beforeend', buildPayrollRowHtml(row, i, monthStr));
+          added++;
+      });
+      syncPrSelectAll();
+      if (!added) alert("13th Month Pay rows are already in the table.");
+  }
+
+  function onPrRoleTypeChange(i) {
+      const role = document.getElementById(`pr-role-${i}`).value;
+      const type = document.getElementById(`pr-type-${i}`).value;
+      const catKey = findBudgetCategory(role, type);
+      if (catKey) document.getElementById(`pr-cat-${i}`).value = catKey;
+  }
+
+  function toggleAllPrRows(checked) {
+      document.querySelectorAll('#pr-body .pr-row-chk').forEach(c => { c.checked = checked; });
+  }
+
+  function syncPrSelectAll() {
+      const all = document.getElementById('pr-chk-all');
+      if (!all) return;
+      const boxes = Array.from(document.querySelectorAll('#pr-body .pr-row-chk'));
+      const on = boxes.filter(c => c.checked).length;
+      all.checked = boxes.length > 0 && on === boxes.length;
+      all.indeterminate = on > 0 && on < boxes.length;
   }
 
   async function saveSmartPayroll() {
@@ -1167,15 +1252,17 @@
       btn.disabled = true; btn.textContent = "Saving Batch...";
 
       try {
-          for (let i = 0; i < defaultPayrollTemplate.length; i++) {
+          for (let i = 0; i < prRows.length; i++) {
               if (document.getElementById(`pr-chk-${i}`)?.checked) {
-                  let r = defaultPayrollTemplate[i];
+                  let role = document.getElementById(`pr-role-${i}`).value || prRows[i].e;
+                  let type = (document.getElementById(`pr-type-${i}`).value || '').trim() || prRows[i].t;
                   let cat = document.getElementById(`pr-cat-${i}`).value;
                   let wkVal = document.getElementById(`pr-wk-${i}`).value;
                   let g = parseFloat(document.getElementById(`pr-g-${i}`).value) || 0;
                   
                   if (g > 0 && cat) {
-                      let isBen = r.t.includes('Share');
+                      let isBen = type.includes('Share');
+                      let is13th = isThirteenthType(type);
                       let t = parseFloat(document.getElementById(`pr-t-${i}`).value) || 0;
                       let s = parseFloat(document.getElementById(`pr-s-${i}`).value) || 0;
                       let od = parseFloat(document.getElementById(`pr-oda-${i}`).value) || 0;
@@ -1185,14 +1272,14 @@
                       let bop = (odName === 'BOP') ? od : 0;
                       let decker = (odName === 'Decker') ? od : 0;
                       
-                      let isAllow = r.t !== 'Salary' && !isBen;
-                      let finalPayee = isBen ? (r.t.includes('Pag-ibig') ? `Pag-ibig / HDMF (${r.e})` : `SSS & PhilHealth (${r.e})`) : (r.e === 'Admin' ? 'Admin Assistant' : 'Pastor / Deaconess');
+                      let isAllow = type !== 'Salary' && !isBen && !is13th;
+                      let finalPayee = isBen ? (type.includes('Pag-ibig') ? `Pag-ibig / HDMF (${role})` : `SSS & PhilHealth (${role})`) : (role === 'Admin' ? 'Admin Assistant' : 'Pastor / Deaconess');
 
                       const payrollPayload = {
                           date: prDate,
                           category: cat,
                           sub: "",
-                          payrollParticulars: `${r.t} - Week ${wkVal}`,
+                          payrollParticulars: `${type} - Week ${wkVal}`,
                           isPayrollGenerated: true,
                           amount: g, workersTithe: t, sssDeduction: s,
                           deckerDeduction: decker, bopDeduction: bop,
@@ -1201,11 +1288,12 @@
                           netPay: (g - t - s - od),
                           payment: paymentMode, targetAccId: paymentMode, payee: finalPayee,
                           status: document.getElementById(`pr-status-${i}`).value,
-                          role: r.e, isPayroll: !isBen, isAllowance: isAllow, isBenefit: isBen,
+                          role: role, isPayroll: !isBen, isAllowance: isAllow, isBenefit: isBen,
                           payrollMonth: monthStr, payrollWeek: wkVal, postedAt: new Date().toISOString(),
                           budgetYear: document.getElementById('budget-year').value,
                           expenseMonth: prDate.substring(0, 7)
                       };
+                      if (is13th) payrollPayload.is13thMonth = true;
                       const payrollRef = await db.collection('expenses').add(payrollPayload);
                       await writeAuditLog('expense_created', payrollRef.id, null, payrollPayload, `Created payroll expense ${payrollPayload.payrollParticulars || ''}`);
                   }
@@ -1220,13 +1308,18 @@
 
   async function saveAsDefaultTemplate() {
       let updatedTemplate = [];
-      for (let i = 0; i < defaultPayrollTemplate.length; i++) {
+      for (let i = 0; i < prRows.length; i++) {
           if (document.getElementById(`pr-wk-${i}`)) {
-              let r = defaultPayrollTemplate[i];
+              let r = prRows[i];
+              let type = (document.getElementById(`pr-type-${i}`).value || '').trim() || r.t;
+              // 13th Month Pay is a once-a-year row: never saved into the
+              // monthly template, or every month would pay it again.
+              if (r.is13thMonth || isThirteenthType(type)) continue;
               let wkInput = parseInt(document.getElementById(`pr-wk-${i}`).value);
               updatedTemplate.push({
-                  w: (r.w === 'aw') ? 'aw' : wkInput,
-                  e: r.e, t: r.t,
+                  w: (r.originalW === 'aw') ? 'aw' : wkInput,
+                  e: document.getElementById(`pr-role-${i}`).value || r.e,
+                  t: type,
                   g: parseFloat(document.getElementById(`pr-g-${i}`).value) || 0,
                   tithe: parseFloat(document.getElementById(`pr-t-${i}`).value) || 0,
                   sss: parseFloat(document.getElementById(`pr-s-${i}`).value) || 0,
@@ -1235,6 +1328,7 @@
               });
           }
       }
+      if (!updatedTemplate.length) return alert('Click "Generate" first, then edit the rows to save as the default template.');
       await db.collection('settings').doc('payrollTemplate').set({ template: updatedTemplate });
       defaultPayrollTemplate = updatedTemplate;
       alert("Default template updated successfully!");

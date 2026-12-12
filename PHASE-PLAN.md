@@ -949,3 +949,9 @@ Status: Done (code side); deploys with the push to main (hosting + **firestore.r
 - Staff "Mga cash advance na kailangang i-liquidate" card, Filipino guide on New Request, no receipt upload on a Cash Advance request, and a warning before a new Cash Advance while one is still unliquidated.
 - Treasurer can also send an itemized reimbursement (Submitted or Approved, not released) back to staff for correction.
 - Verified with a stubbed Firestore in Playwright (Admin Assistant sees only own rows; warning dialog; Submit Liquidation from the card opens the modal).
+
+## Smart Monthly Payroll: 13th Month Pay, Select All, editable rows (2026-12-12)
+- "➕ 13th Month Pay" button adds a 13th month row per staff to the Smart Monthly Payroll, with Budget Mapping (main account) and an optional, editable tithe deduction; it shows on the payslip as an earning. Never saved into the monthly default template.
+- Select All checkbox in the ✔ header; Role/Type of every row is now editable (and kept by Save as Default Template).
+- Fixed: save read the unsorted template by the sorted table's index, so with allowances at Week 5 rows were saved with the wrong role/type.
+- Verified with a stubbed Firestore in Playwright (Week 5 save maps correctly, 13th month rows/tithes/mapping, Select All, template excludes 13th month).
