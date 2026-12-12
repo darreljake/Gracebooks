@@ -485,6 +485,9 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       body:not(.report-fullscreen) .fs-table .col-budget,
       body:not(.report-fullscreen) .fs-table .col-pct { padding-right: 4px; padding-left: 4px; }
       body:not(.report-fullscreen) .fs-table td.col-desc { overflow-wrap: break-word; }
+      /* Only while fitReportToScreen() measures: every description on one
+         line, to find how wide the paper must be for that (see FIT_MAX_*). */
+      html.fit-measure-oneline body:not(.report-fullscreen) .fs-table td.col-desc:not([colspan]) { white-space: nowrap; }
       body:not(.report-fullscreen) .fs-table .indent-1 { padding-left: 10px !important; }
       body:not(.report-fullscreen) .fs-table .indent-2 { padding-left: 20px !important; }
       body:not(.report-fullscreen) .fs-table .indent-3,
@@ -1747,6 +1750,12 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   // data overflowed it.) Because it measures rendered content, it adapts to
   // long names, budget columns, the obligations table and larger system fonts.
   const FIT_MIN_DESIGN_WIDTH = 480;
+  // One line per account (owner request: a name wrapping to two lines makes
+  // the statement hard to follow on a phone). The paper is made as wide as
+  // the longest one-line description needs, up to this cap - past it the
+  // text would get too small, so only names longer than that still wrap.
+  // Pinch to zoom in; landscape gives larger text.
+  const FIT_MAX_ONELINE_WIDTH = 760;
   let fitRaf = 0, fitBusy = false;
   function fitReportToScreen() {
     const page = document.getElementById('report-page');
@@ -1765,6 +1774,13 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
       let content = FIT_MIN_DESIGN_WIDTH;
       if (table) content = Math.max(content, Math.ceil(table.getBoundingClientRect().width) + 4);
+      if (table) {
+        // Width the table needs with every description on one line (capped).
+        document.documentElement.classList.add('fit-measure-oneline');
+        const oneLine = Math.ceil(table.getBoundingClientRect().width) + 4;
+        document.documentElement.classList.remove('fit-measure-oneline');
+        content = Math.max(content, Math.min(oneLine, FIT_MAX_ONELINE_WIDTH));
+      }
       const needed = content + padX;
       root.setProperty('--fit-width', needed + 'px');
       const wcs = getComputedStyle(wrapper);
