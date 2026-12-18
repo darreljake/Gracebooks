@@ -580,6 +580,7 @@
 
     <div class="wiz-footer">
       <button type="button" class="wiz-footer-btn wiz-cancel-btn" data-wz="close">Cancel</button>
+      <label class="wz-doc-opt" title="Off = plain version for the Finance Committee and the congregation. On = adds the detailed tables and formulas at the back."><input type="checkbox" id="wz-doc-tech"> Include technical pages</label>
       <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="print">🖨️ Print proposal</button>
       <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="archive">📁 Save proposal to Report Archive</button>
       <button type="button" class="wiz-footer-btn wz-draft-btn" data-wz="draft">💾 Save draft</button>
@@ -623,6 +624,7 @@
   .wz-manual { background: #fff; border: 1px dashed #1a5276; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
   .wz-manual summary { cursor: pointer; font-size: 13px; color: #1a5276; }
   .wz-manual-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; align-items: center; margin-bottom: 10px; }
+  .wz-doc-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #555; margin-right: auto; }
   .wz-toolbar-lite { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 12px; }
   .wz-doc-btn { background: #fff; color: #8B0000; border: 1px solid #8B0000 !important; }
   .wz-draft-btn { background: #fff; color: #1a5276; border: 1px solid #1a5276 !important; }
@@ -3872,7 +3874,31 @@
       default: return '';
     }
   }
+  // Month-by-month cash forecast in plain words (printed proposal page 6). The wizard tab keeps the detailed version.
+  const STAND = { green: ['Comfortable', 'p-ok', '#27ae60'], yellow: ['Okay', 'p-ok2', '#f1c40f'], red: ['Tight', 'p-under', '#e67e22'], black: ['Short', 'p-over', '#c0392b'] };
+  function forecastPlainHtml(fc) {
+    if (fc.avgExp <= 0) return '<p class="note">No spending is planned yet, so there is nothing to forecast.</p>';
+    const anyFund = fc.rows.some(r => r.fund);
+    const maxC = Math.max(1, ...fc.rows.map(r => Math.abs(r.cash)));
+    let h = `<div class="howto"><b>How to read this page.</b> Church money does not come in evenly - some months are bigger (Christmas, anniversaries) and some are lean. Using how money came in and went out month by month ${fcState.mode === 'avg' ? 'in the past years' : `in ${fc.pi.used.join(', ') || 'the last recorded year'}`}, this shows <b>how much money we will probably have left at the end of each month</b> of ${year}, starting from about <b>${cashPeso(fc.opening)}</b> on hand on January 1.
+      <div class="stand-key">${['green', 'yellow', 'red', 'black'].map(c => `<span class="pill ${STAND[c][1]}">${STAND[c][0]}</span> ${{ green: 'enough for 3 months or more of spending', yellow: 'enough for 1 to 3 months', red: 'less than 1 month - be careful', black: 'less than half a month' }[c]}`).join('<br>')}</div></div>`;
+    h += `<table class="plain"><thead><tr><th>Month</th><th class="n">Money in</th><th class="n">Money out</th>${anyFund ? '<th class="n">Fundraiser planned</th>' : ''}<th>Money left at month-end${anyFund ? '' : '<br><span style="font-weight:normal">(before any extra fundraiser)</span>'}</th><th>How we stand</th></tr></thead><tbody>`;
+    fc.rows.forEach(r => {
+      const st = STAND[(r.lvl || {}).color] || ['–', '', '#999'];
+      h += `<tr><td><b>${MONTHS_LONG[r.i]}</b></td><td class="n">${peso(r.inc)}</td><td class="n">${peso(r.exp)}</td>${anyFund ? `<td class="n">${r.fund ? peso(r.fund) : ''}</td>` : ''}<td><span class="mbar"><span style="width:${Math.max(1, Math.abs(r.cash) / maxC * 100).toFixed(1)}%;background:${st[2]}"></span></span> <b>${cashPeso(r.cash)}</b></td><td><span class="pill ${st[1]}">${st[0]}</span></td></tr>`;
+    });
+    h += '</tbody></table>';
+    let adv;
+    if (!fc.short.length) adv = `<p>Good news: if money comes in and goes out the way it usually does, we keep <b>at least one month of spending on hand every month</b> of ${year}. No extra fundraising is needed just to keep the bills paid. The leanest month is <b>${MONTHS_LONG[fc.low.i]}</b> (about ${cashPeso(fc.low.cash)} left).</p>`;
+    else adv = `<p>Without extra fundraising, money may run <b>low</b> (less than one month of spending) in: <b>${fc.short.map(i => MONTHS_LONG[i]).join(', ')}</b>.</p><p>To stay safe, we suggest:</p><ul class="points">${fc.reasons.map(r => r.at === r.short
+        ? `<li>Raise about <b>${peso(r.need)}</b> early in <b>${MONTHS_LONG[r.at]}</b>.</li>`
+        : `<li>Hold a fundraiser in <b>${MONTHS_LONG[r.at]}</b>, aiming for about <b>${peso(r.need)}</b>, so there is enough money for <b>${MONTHS_LONG[r.short]}</b>.</li>`).join('')}</ul><p>Total to raise: about <b>${peso(fc.suggested)}</b>. Holding the fundraiser a month <i>before</i> the lean month gives time for the money to come in.</p>`;
+    if (anyFund) adv += `<p>The table already includes the fundraisers planned above (${peso(fc.rows.reduce((t, r) => t + r.fund, 0))} in all). With them, the leanest month is <b>${MONTHS_LONG[fc.low.i]}</b> (about ${cashPeso(fc.low.cash)} left).</p>`;
+    h += `<div class="advice"><h3 style="margin-top:0">When should we hold fundraisers?</h3>${adv}</div><p class="note">This is a guide, not a promise - real months can be different. The fundraisers here are only for planning; they are not added to the budget totals.</p>`;
+    return h;
+  }
   function proposalBody() {
+    const tech = !!($('wz-doc-tech') && $('wz-doc-tech').checked);
     const { res, newKeys, problems } = buildProposal();
     const sum = o => Object.values(o).reduce((t, v) => t + (Number(v) || 0), 0);
     const ti = sum(res.income), te = sum(res.expense), net = ti - te;
@@ -3887,6 +3913,11 @@
     const fullLab = `${prevYear} expected`;
     const fullHow = !hasFull ? '' : (prevInfo.mode === 'ann' ? `${span} actual scaled up evenly to a full year` : `${span} actual + ${restSpan} estimate`);
     const chg = (p, b) => b ? `${p >= b ? '+' : ''}${((p - b) / b * 100).toFixed(1)}%` : (p ? 'new' : '–');
+    // "₱12,000 more than the 2026 budget" - easier to read than a percentage
+    const moreLess = (p, b, what) => !b ? (p ? `new - not in the ${prevYear} budget` : '') : (Math.abs(p - b) < 1 ? `same as the ${prevYear} ${what || 'budget'}` : `${peso(Math.abs(p - b))} ${p > b ? 'more' : 'less'} than the ${prevYear} ${what || 'budget'}`);
+    // "Out of every ₱100": each main group's share of the side's proposed total, largest first
+    const per100 = side => { const tot = T[side].prop; if (!(tot > 0)) return ''; const gs = G[side].filter(g => g.prop > 0).sort((a, b) => b.prop - a.prop);
+      return `<div class="per100"><b>Out of every ₱100 ${side === 'income' ? 'we expect to receive' : 'we plan to spend'}:</b>${gs.map(g => `<div class="p100-row"><span class="p100-amt">₱${(g.prop / tot * 100).toFixed(g.prop / tot * 100 < 1 ? 1 : 0)}</span><span class="p100-bar"><span style="width:${(g.prop / gs[0].prop * 100).toFixed(1)}%"></span></span><span>${side === 'income' ? 'from' : 'goes to'} ${esc(g.m)}</span></div>`).join('')}</div>`; };
     const signPeso = v => `${v >= 0 ? '+' : '-'}${peso(Math.abs(v))}`;
     const mainKey = k => k.includes(' - ') ? mainOf(k) : k;
     // per main category: prior budget, prior actual (recorded, not annualized), proposed
@@ -3948,37 +3979,55 @@
       .p-ok { background: #e8f8f5; color: #117a65; } .p-over { background: #fadbd8; color: #922b21; } .p-under { background: #fef5e7; color: #9c640c; }
       .note { font-size: 11px; color: #555; } .flag { background: #fef9e7; }
       .grp-row td { background: #f4f6f7; font-weight: bold; color: #8B0000; } .tot td { font-weight: bold; border-top: 2px solid #8B0000; }
+      .page { font-size: 14px; } .page h2 { font-size: 22px; } .page h3 { font-size: 16px; }
+      .howto, .glossary { background: #f4f8fb; border-left: 5px solid #1a5276; padding: 10px 14px; font-size: 13px; margin: 8px 0 14px; }
+      .glossary dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin-top: 6px; } .glossary dt { font-weight: bold; }
+      .stand-key { margin-top: 8px; font-size: 12px; line-height: 1.9; }
+      .p-ok2 { background: #fef9e7; color: #7d6608; }
+      .per100 { border: 1px solid #eee; border-radius: 6px; padding: 10px 12px; margin: 6px 0 14px; font-size: 13px; page-break-inside: avoid; }
+      .p100-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; } .p100-amt { width: 46px; text-align: right; font-weight: bold; }
+      .p100-bar { width: 160px; background: #f4f4f4; height: 12px; border-radius: 3px; overflow: hidden; } .p100-bar span { display: block; height: 12px; background: #8B0000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      table.plain td, table.plain th { font-size: 12.5px; padding: 6px 8px; }
+      .mbar { display: inline-block; width: 110px; height: 11px; background: #f4f4f4; border-radius: 3px; overflow: hidden; vertical-align: middle; } .mbar span { display: block; height: 11px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .pill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .advice { border: 2px solid #1a5276; border-radius: 8px; padding: 12px 16px; margin: 14px 0 8px; page-break-inside: avoid; }
+      .advice p { margin: 4px 0; }
     </style>`;
 
     // ── Page 1: at a glance ──
     const incCh = T.income.budget ? (ti - T.income.budget) / T.income.budget * 100 : null;
     const expCh = T.expense.budget ? (te - T.expense.budget) / T.expense.budget * 100 : null;
     const pts = [];
-    pts.push(`We expect to receive <b>${peso(ti)}</b> in ${year}${incCh === null ? '' : ` - ${incCh >= 0 ? 'up' : 'down'} ${Math.abs(incCh).toFixed(1)}% from this year's budget of ${peso(T.income.budget)}`}.`);
-    pts.push(`We plan to spend <b>${peso(te)}</b>${expCh === null ? '' : ` - ${expCh >= 0 ? 'up' : 'down'} ${Math.abs(expCh).toFixed(1)}% from this year's budget of ${peso(T.expense.budget)}`}.`);
+    pts.push(`We expect to receive <b>${peso(ti)}</b> in ${year}${incCh === null ? '' : ` - ${moreLess(ti, T.income.budget)} (${peso(T.income.budget)})`}.`);
+    pts.push(`We plan to spend <b>${peso(te)}</b>${expCh === null ? '' : ` - ${moreLess(te, T.expense.budget)} (${peso(T.expense.budget)})`}.`);
     pts.push(net >= 0 ? `That leaves an expected <b class="good">surplus of ${peso(net)}</b> (more coming in than going out).` : `That leaves an expected <b class="bad">shortfall of ${peso(-net)}</b> (more going out than coming in) - the Committee may want to adjust some lines.`);
     if (prevInfo && T.income.cmp) pts.push(part
-      ? `How ${prevYear} went (${span}, finalized): we received ${(T.income.actual / T.income.cmp * 100).toFixed(0)}% of the income budgeted for those months and spent ${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'}% of their spending budget${hasFull ? `; for the whole year we expect about ${peso(T.income.full)} in and ${peso(T.expense.full)} out` : ''} (page 4).`
-      : `How ${prevYear} went: we received ${(T.income.actual / T.income.cmp * 100).toFixed(0)}% of the income we budgeted and spent ${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'}% of the spending budget (page 4).`);
+      ? `How ${prevYear} went (${span}): for every ₱100 we planned to receive, ₱${(T.income.actual / T.income.cmp * 100).toFixed(0)} came in; for every ₱100 we planned to spend, we spent ₱${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'}${hasFull ? `; for the whole year we expect about ${peso(T.income.full)} in and ${peso(T.expense.full)} out` : ''} (page 4).`
+      : `How ${prevYear} went: for every ₱100 we planned to receive, ₱${(T.income.actual / T.income.cmp * 100).toFixed(0)} came in; for every ₱100 we planned to spend, we spent ₱${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'} (page 4).`);
     const bigExp = changes('expense').filter(x => x.d > 0).slice(0, 3);
     if (bigExp.length) pts.push(`Biggest spending increases: ${bigExp.map(x => `${esc(x.k)} (${signPeso(x.d)})`).join(', ')}.`);
     const fcs = cashForecast();
-    if (fcs.avgExp > 0) pts.push(fcs.short.length ? `Cash forecast: before any fundraising, cash may fall below one month of expenses in <b>${fcs.short.map(i => MONTHS_LONG[i]).join(', ')}</b> - fundraising should be planned ahead of ${MONTHS_LONG[fcs.firstShort]} (page 6).` : `Cash forecast: on last year's monthly pattern, cash stays above one month of expenses all year (page 6).`);
+    if (fcs.avgExp > 0) pts.push(fcs.short.length ? `Money may run low in <b>${fcs.short.map(i => MONTHS_LONG[i]).join(', ')}</b> - we suggest fundraisers starting in <b>${MONTHS_LONG[fcs.reasons[0].at]}</b> (about ${peso(fcs.suggested)} in all, page 6).` : `Month by month, we expect to keep at least one month of spending on hand all year (page 6).`);
     if (conf.length) pts.push(`<b>${conf.length}</b> line${conf.length === 1 ? ' is' : 's are'} still waiting for figures from the District / Annual Conference (page 5).`);
-    if (incl.length || watch.length || open.length) pts.push(`Unbudgeted items from past years: ${incl.length} proposed to be included, ${watch.length} to watch${open.length ? `, ${open.length} still to decide` : ''} (page 5).`);
+    if (incl.length || watch.length || open.length) pts.push(`Things we received or spent outside the budget before: ${incl.length} proposed to be included, ${watch.length} to watch${open.length ? `, ${open.length} still to decide` : ''} (page 5).`);
     h += `<div class="page first"><h2>${year} budget at a glance</h2><div class="sub">Draft budget for January - December ${year}</div>
-      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (finalized through ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from ${restSpan} ${prevYear - 1}`) : ''}. The figures will be updated after the ${restSpan} close, before the budget is final.` : ''}</div>
-      <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti)}</span><span class="small">${prevYear} budget ${peso(T.income.budget)}</span></div>
-      <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${prevYear} budget ${peso(T.expense.budget)}</span></div>
+      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (recorded up to ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from ${restSpan} ${prevYear - 1}`) : ''}. The figures will be updated after the ${restSpan} close, before the budget is final.` : ''}</div>
+      <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti)}</span><span class="small">${esc(moreLess(ti, T.income.budget))}</span></div>
+      <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${esc(moreLess(te, T.expense.budget))}</span></div>
       <div class="card" style="border-top-color:${net >= 0 ? '#1e8449' : '#c0392b'}">${net >= 0 ? 'Expected surplus' : 'Expected shortfall'}<span class="big ${net >= 0 ? 'good' : 'bad'}">${peso(Math.abs(net))}</span><span class="small">coming in minus going out</span></div></div>
+      <div class="glossary"><b>How to read this proposal</b><dl>
+        <dt>Budget</dt><dd>our plan - how much we expect to receive and spend in a year</dd>
+        <dt>Actual</dt><dd>what really came in or was really spent</dd>
+        <dt>Proposed</dt><dd>the plan we are asking the Committee to approve for ${year}</dd>
+        <dt>Surplus / shortfall</dt><dd>money left over / money lacking when we take what goes out from what comes in</dd></dl></div>
       <h3>In short</h3><ul class="points">${pts.map(p => `<li>${p}</li>`).join('')}</ul>
       ${problems.length ? `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>` : ''}
-      <div class="toc"><b>Inside this proposal</b><br>1. At a glance (this page)<br>2. Where the money comes from<br>3. Where the money goes<br>4. How ${prevYear} went - budget vs actual<br>5. Decisions needed: items for confirmation and unbudgeted items<br>6. Month-by-month cash forecast: which months run short and when fundraising is needed<br>Appendix A-D: detailed tables, how the numbers were computed, and a last side-by-side table (previous budget, previous actual, proposed budget and what each line covers)</div></div>`;
+      <div class="toc"><b>Inside this proposal</b><br>1. At a glance (this page)<br>2. Where the money comes from<br>3. Where the money goes<br>4. How ${prevYear} went - budget vs actual<br>5. Decisions needed: items for confirmation and unbudgeted items<br>6. Month by month: which months may run low and when to hold fundraisers<br>7. The whole budget line by line: ${prevYear} budget, ${prevYear} actual and ${year} proposed side by side, with what each line is for${tech ? '<br>Appendix A-C (for the Treasurer and Auditor): detailed figures and how the numbers were computed' : ''}</div></div>`;
 
     // ── Pages 2-3: income / expenses by main category ──
     const sidePage = (side, num, title, lead) => {
       const max = Math.max(1, ...G[side].map(g => Math.max(g.budget, g.actual, g.prop, g.full)));
-      let x = `<div class="page"><h2>${num}. ${title}</h2><div class="sub">${lead}</div>${legend}`;
+      let x = `<div class="page"><h2>${num}. ${title}</h2><div class="sub">${lead}</div>${per100(side)}${legend}`;
       G[side].forEach(g => {
         const how = g.keys.map(k => {
           const isNew = newKeys[side].includes(k);
@@ -3986,34 +4035,34 @@
           const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
           return `<li><b>${esc(label)}</b> ${peso(res[side][k] || 0)} - ${isNew ? (isManualKey(side, k) ? 'new line, not based on past records' : 'new line, added after reviewing past unbudgeted spending') : esc(plainMethod(st, c))}${st && st.note ? `. <i>${esc(st.note)}</i>` : ''}${st && st.confirm ? ' <span class="pill p-under">waiting for District / Conference</span>' : ''}</li>`;
         }).join('');
-        x += `<div class="grp"><div class="grp-h"><span>${esc(g.m)}</span><span>${peso(g.prop)} <span class="chg">(${chg(g.prop, g.budget)} vs ${prevYear} budget)</span></span></div>
+        x += `<div class="grp"><div class="grp-h"><span>${esc(g.m)}</span><span>${peso(g.prop)} <span class="chg">(${esc(moreLess(g.prop, g.budget))})</span></span></div>
           ${bars([['b-bud', g.budget, `${prevYear} budget`], ['b-act', hasFull ? g.full : g.actual, hasFull ? fullLab : `${prevYear} actual${soFar}`], ['b-prop', g.prop, `${year} proposed`]], max)}
           <ul class="how">${how}</ul></div>`;
       });
-      x += `<div class="grp"><div class="grp-h"><span>TOTAL</span><span>${peso(T[side].prop)} <span class="chg">(${chg(T[side].prop, T[side].budget)} vs ${prevYear} budget)</span></span></div></div></div>`;
+      x += `<div class="grp"><div class="grp-h"><span>TOTAL</span><span>${peso(T[side].prop)} <span class="chg">(${esc(moreLess(T[side].prop, T[side].budget))})</span></span></div></div></div>`;
       return x;
     };
-    h += sidePage('income', 2, 'Where the money comes from', `Each group shows this year's budget, ${hasFull ? `what we expect to come in for the whole of ${prevYear} (${fullHow})` : `what actually came in${soFar}`}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
-    h += sidePage('expense', 3, 'Where the money goes', `Each group shows this year's budget, ${hasFull ? `what we expect to spend for the whole of ${prevYear} (${fullHow})` : `what was actually spent${soFar}`}, and what we propose for ${year}. Below each bar: how the ${year} amount was worked out.`);
+    h += sidePage('income', 2, 'Where the money comes from', `Each group shows this year's budget, ${hasFull ? `what we expect to come in for the whole of ${prevYear} (${fullHow})` : `what actually came in${soFar}`}, and what we propose for ${year}. Under each group: how we arrived at each ${year} amount.`);
+    h += sidePage('expense', 3, 'Where the money goes', `Each group shows this year's budget, ${hasFull ? `what we expect to spend for the whole of ${prevYear} (${fullHow})` : `what was actually spent${soFar}`}, and what we propose for ${year}. Under each group: how we arrived at each ${year} amount.`);
 
     // ── Page 4: how the prior year went (main categories, plain status) ──
     h += `<div class="page"><h2>4. How ${prevYear} went - budget vs actual</h2><div class="sub">${!prevInfo ? `No ${prevYear} records yet.` : part
-      ? `What we planned for ${span} ${prevYear} and what actually happened in those months (finalized through ${esc(cutDate)}). Each line's budget counts only the months ${span}, so the comparison is fair.${hasFull ? ` ${restSpan} is still being recorded: the last columns show the full-year budget and what we expect for the whole year (${esc(fullHow)}).` : ''} This is the starting point for the ${year} amounts.`
+      ? `What we planned for ${span} ${prevYear} and what actually happened in those months (recorded up to ${esc(cutDate)}). The budget shown is only for ${span}, so we compare the same months.${hasFull ? ` ${restSpan} is still being recorded: the last columns show the full-year budget and what we expect for the whole year (${esc(fullHow)}).` : ''} This is the starting point for the ${year} amounts.`
       : `What we planned for ${prevYear} and what actually happened. This is the starting point for the ${year} amounts.`}</div>`;
     if (prevInfo) SIDES.forEach(side => {
       const isInc = side === 'income';
       const status = g => { if (!g.cmp) return g.actual ? '<span class="pill">not in the budget</span>' : ''; const u = g.actual / g.cmp * 100;
         return isInc ? (u >= 100 ? '<span class="pill p-ok">reached the target</span>' : u >= 90 ? '<span class="pill p-ok">almost reached</span>' : '<span class="pill p-under">below the target</span>')
                      : (u > 100 ? '<span class="pill p-over">spent more than budgeted</span>' : u >= 75 ? '<span class="pill p-ok">within the budget</span>' : '<span class="pill p-under">spent much less</span>'); };
-      const extraH = part ? `<th class="n">Full-year budget</th>${hasFull ? `<th class="n">Expected full year</th>` : ''}` : '';
+      const extraH = part ? `<th class="n">Whole-year plan</th>${hasFull ? `<th class="n">Expected by Dec</th>` : ''}` : '';
       const extra = g => part ? `<td class="n">${g.budget ? peso(g.budget) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}` : '';
-      h += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table><thead><tr><th>Group</th><th class="n">Budget${soFar}</th><th class="n">Actual${soFar}</th><th class="n">${isInc ? 'Received' : 'Used'}</th><th>What it means</th>${extraH}</tr></thead><tbody>
-        ${G[side].filter(g => g.budget || g.actual || g.cmp).map(g => `<tr><td>${esc(g.m)}</td><td class="n">${g.cmp ? peso(g.cmp) : '–'}</td><td class="n">${peso(g.actual)}</td><td class="n">${g.cmp ? (g.actual / g.cmp * 100).toFixed(0) + '%' : '–'}</td><td>${status(g)}</td>${extra(g)}</tr>`).join('')}
-        <tr class="tot"><td>TOTAL</td><td class="n">${peso(T[side].cmp)}</td><td class="n">${peso(T[side].actual)}</td><td class="n">${T[side].cmp ? (T[side].actual / T[side].cmp * 100).toFixed(0) + '%' : '–'}</td><td></td>${extra(T[side])}</tr></tbody></table>`;
+      h += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table class="plain"><thead><tr><th>Group</th><th class="n">Planned${soFar}</th><th class="n">${isInc ? 'Really received' : 'Really spent'}${soFar}</th><th class="n">Per ₱100 planned</th><th>What it means</th>${extraH}</tr></thead><tbody>
+        ${G[side].filter(g => g.budget || g.actual || g.cmp).map(g => `<tr><td>${esc(g.m)}</td><td class="n">${g.cmp ? peso(g.cmp) : '–'}</td><td class="n">${peso(g.actual)}</td><td class="n">${g.cmp ? '₱' + (g.actual / g.cmp * 100).toFixed(0) : '–'}</td><td>${status(g)}</td>${extra(g)}</tr>`).join('')}
+        <tr class="tot"><td>TOTAL</td><td class="n">${peso(T[side].cmp)}</td><td class="n">${peso(T[side].actual)}</td><td class="n">${T[side].cmp ? '₱' + (T[side].actual / T[side].cmp * 100).toFixed(0) : '–'}</td><td></td>${extra(T[side])}</tr></tbody></table>`;
     });
     const mi = miscItems.filter(i => Math.abs(i.byYear[prevYear] || 0) >= 0.005);
-    if (mi.length) h += `<p class="note">Not in the ${prevYear} budget but still received or spent (Miscellaneous${soFar}): ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])}`).join('; ')}. See page 5 for whether they will happen again.</p>`;
-    h += `<p class="note">Line-by-line figures are in Appendix B.</p></div>`;
+    if (mi.length) h += `<p class="note">Not in the ${prevYear} budget but still received or spent${soFar}: ${mi.map(i => `${esc(i.label)} ${peso(i.byYear[prevYear])}`).join('; ')}. See page 5 for whether they will happen again.</p>`;
+    h += `<p class="note">Every line is shown on page 7${tech ? ' (and in more detail in Appendix B)' : ''}.</p></div>`;
 
     // ── Page 5: decisions ──
     const lvlPlain = { likely: 'Happened most years - likely again', possible: 'Happened before - may happen again', once: 'Happened once - probably not again', pt: 'Collected only to be passed on' };
@@ -4031,12 +4080,37 @@
     h += '</div>';
 
     // ── Page 6: month-by-month cash forecast ──
-    h += `<div class="page"><h2>6. Month-by-month cash forecast</h2><div class="sub">When money probably comes in and goes out during ${year}, and which months need fundraising.</div>${forecastHtml(fcs, false)}<p class="note">How to read: income and spending for the year are spread over the months using ${fcState.mode === 'avg' ? 'the average monthly pattern of the past years' : `the monthly pattern of ${fcs.pi.used.join(', ') || 'the last recorded year'}`}. It is a guide, not a promise - actual months can differ.</p></div>`;
+    h += `<div class="page"><h2>6. Month by month: will we have enough?</h2><div class="sub">Which months of ${year} may run low, and when to hold fundraisers.</div>${forecastPlainHtml(fcs)}</div>`;
 
+    // ── Page 7: the whole budget line by line (side by side, with what each line is for) - built below, placed here ──
+    const page7At = h.length;
+
+    // ── Page 7: previous budget | previous actual | proposed budget, side by side, with what each line covers ──
+    const descOf = (side, k) => String(descState[side][k] || (manualOf(side, k) || {}).desc || '').trim();
+    const colN = hasFull ? 5 : 4;
+    let p7 = `<div class="page"><h2>7. The whole budget, line by line</h2><div class="sub">For each line: what it is for, what we planned for ${prevYear}, what really happened, and what we propose for ${year}.${part ? ` ${prevYear} actual is ${span} only (recorded up to ${esc(cutDate)})${hasFull ? `; "${fullLab}" adds our estimate for ${restSpan}` : ''}.` : ''} Anything that does not fit a line's description is recorded as "outside the budget".</div>`;
+    SIDES.forEach(side => {
+      const isInc = side === 'income';
+      p7 += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table class="plain"><thead><tr><th>Line</th><th>What it is for</th><th class="n">${prevYear} budget (plan)</th><th class="n">${prevYear} actual${soFar}</th>${hasFull ? `<th class="n">${fullLab}</th>` : ''}<th class="n">${year} proposed</th></tr></thead><tbody>`;
+      G[side].forEach(g => {
+        p7 += `<tr class="grp-row"><td colspan="${colN + 2}">${esc(g.m)}</td></tr>`;
+        g.keys.forEach(k => {
+          const isNew = newKeys[side].includes(k);
+          const r = isNew || !prevInfo ? { budget: 0, actual: 0, full: 0 } : priorBva(side, k);
+          const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
+          p7 += `<tr><td>${esc(label)}${isNew ? ' <i>(new line)</i>' : ''}</td><td class="note">${esc(descOf(side, k)) || '–'}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${prevInfo ? peso(r.actual || 0) : '–'}</td>${hasFull ? `<td class="n">${peso(r.full || 0)}</td>` : ''}<td class="n"><b>${peso(res[side][k] || 0)}</b></td></tr>`;
+        });
+        p7 += `<tr class="tot"><td colspan="2">Subtotal - ${esc(g.m)}</td><td class="n">${peso(g.budget)}</td><td class="n">${prevInfo ? peso(g.actual) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}<td class="n">${peso(g.prop)}</td></tr>`;
+      });
+      p7 += `<tr class="tot"><td colspan="2">TOTAL ${isInc ? 'MONEY COMING IN' : 'MONEY GOING OUT'}</td><td class="n">${peso(T[side].budget)}</td><td class="n">${prevInfo ? peso(T[side].actual) : '–'}</td>${hasFull ? `<td class="n">${peso(T[side].full)}</td>` : ''}<td class="n">${peso(T[side].prop)}</td></tr></tbody></table>`;
+    });
+    p7 += '</div>';
+    h = h.slice(0, page7At) + p7 + h.slice(page7At);
+    if (tech) {
     // ── Appendix A: detailed lines ──
     const last = years[years.length - 1];
     const yh = years.map(yi => `<th class="n">${yi.y}${yi.source === 'live' ? '' : '*'}${yi.isCurrent && yi.partial && yi.mode !== 'none' ? '†' : ''}</th>`).join('');
-    h += `<div class="appx"><h2>Appendix A. Detailed lines</h2><div class="sub">Every budget line with its past amounts and how the ${year} amount was computed.</div>`;
+    h += `<div class="appx"><h2>Appendix A. Detailed lines (for the Treasurer and Auditor)</h2><div class="sub">Every budget line with its past amounts and how the ${year} amount was computed.</div>`;
     SIDES.forEach(side => {
       const title = side === 'income' ? 'Income' : 'Expenses';
       h += `<h3>${title}</h3><table><thead><tr><th>Line</th>${yh}<th class="n">Growth / yr<br>(geo · avg)</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">Change</th><th>Method</th><th>Notes</th></tr></thead><tbody>`;
@@ -4082,26 +4156,7 @@
       <li><b>Fixed:</b> the same as this year's budget (e.g. salaries already agreed).</li>
       <li><b>Unbudgeted items:</b> "likely again" means it happened last year and in at least 2 of the last 3 years (or in 3 or more months last year). This only uses the item's own record; the Treasurer makes the final call.</li></ul></div>`;
 
-    // ── Appendix D (last): previous budget | previous actual | proposed budget, side by side, with what each line covers ──
-    const descOf = (side, k) => String(descState[side][k] || (manualOf(side, k) || {}).desc || '').trim();
-    const colN = hasFull ? 5 : 4;
-    h += `<div class="appx"><h2>Appendix D. ${prevYear} budget, ${prevYear} actual and ${year} proposed - side by side</h2><div class="sub">${part ? `${prevYear} actual is ${span} (finalized through ${esc(cutDate)})${hasFull ? `; the "${fullLab}" column is the actual plus an estimate for ${restSpan}` : ''}. ` : ''}The second column says what each line covers; anything not covered is recorded as Miscellaneous (Unbudgeted).</div>`;
-    SIDES.forEach(side => {
-      const isInc = side === 'income';
-      h += `<h3>${isInc ? 'Income' : 'Expenses'}</h3><table><thead><tr><th>Line</th><th>What it covers</th><th class="n">${prevYear} budget</th><th class="n">${prevYear} actual${soFar}</th>${hasFull ? `<th class="n">${fullLab}</th>` : ''}<th class="n">${year} proposed</th></tr></thead><tbody>`;
-      G[side].forEach(g => {
-        h += `<tr class="grp-row"><td colspan="${colN + 2}">${esc(g.m)}</td></tr>`;
-        g.keys.forEach(k => {
-          const isNew = newKeys[side].includes(k);
-          const r = isNew || !prevInfo ? { budget: 0, actual: 0, full: 0 } : priorBva(side, k);
-          const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
-          h += `<tr><td>${esc(label)}${isNew ? ' <i>(new line)</i>' : ''}</td><td class="note">${esc(descOf(side, k)) || '–'}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${prevInfo ? peso(r.actual || 0) : '–'}</td>${hasFull ? `<td class="n">${peso(r.full || 0)}</td>` : ''}<td class="n"><b>${peso(res[side][k] || 0)}</b></td></tr>`;
-        });
-        h += `<tr class="tot"><td colspan="2">Subtotal - ${esc(g.m)}</td><td class="n">${peso(g.budget)}</td><td class="n">${prevInfo ? peso(g.actual) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}<td class="n">${peso(g.prop)}</td></tr>`;
-      });
-      h += `<tr class="tot"><td colspan="2">TOTAL ${isInc ? 'INCOME' : 'EXPENSES'}</td><td class="n">${peso(T[side].budget)}</td><td class="n">${prevInfo ? peso(T[side].actual) : '–'}</td>${hasFull ? `<td class="n">${peso(T[side].full)}</td>` : ''}<td class="n">${peso(T[side].prop)}</td></tr></tbody></table>`;
-    });
-    h += '</div>';
+    }
     return h;
   }
   async function printProposal() {
