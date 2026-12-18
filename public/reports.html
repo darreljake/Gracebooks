@@ -721,9 +721,13 @@
   };
 
   const loadIncome = () => {
-    db.collection("income").orderBy("date", "desc").limit(1000).get().then(snap => {
+    // Read the WHOLE collection, like print-report.html and budget-vs-actual.html.
+    // The old orderBy('date').limit(1000) kept only the 1,000 newest entries, so
+    // once a year had more than that the oldest months (Jan/Feb) silently lost
+    // income, and orderBy('date') also dropped every entry with no date field.
+    db.collection("income").get().then(snap => {
         if (snap.empty) {
-            db.collection("Income").orderBy("date", "desc").limit(1000).get().then(s => processIncome(s));
+            db.collection("Income").get().then(s => processIncome(s));
         } else {
             processIncome(snap);
         }
@@ -748,7 +752,7 @@
         return {
             id: doc.id,
             memberId: getMemberId(d),
-            date: d.date || d.Date || "",
+            date: d.date || '2026-01-01', // undated = 2026-01-01, exactly as print-report.html / Financial Overview
             amount: parseFloat(d.amount || d.Amount || 0),
             type: d.type || d.contributionType || d.Category || 'Other Income',
             budgetCategory: d.budgetCategory || d.category || "",
@@ -777,9 +781,10 @@
   }
 
   const loadExpenses = () => {
-    db.collection("expenses").orderBy("date", "desc").limit(1000).get().then(snap => {
+    // Whole collection - see loadIncome() for why there is no orderBy/limit.
+    db.collection("expenses").get().then(snap => {
         if (snap.empty) {
-            db.collection("Expenses").orderBy("date", "desc").limit(1000).get().then(s => processExpenses(s));
+            db.collection("Expenses").get().then(s => processExpenses(s));
         } else {
             processExpenses(snap);
         }
@@ -802,7 +807,7 @@
         if (!isReportableSpecialProjectExpense(d)) return null;
         return {
             id: doc.id,
-            date: d.date || d.Date || "",
+            date: d.date || '2026-01-01', // undated = 2026-01-01, exactly as print-report.html / Financial Overview
             amount: parseFloat(d.amount || d.Amount || 0),
             category: d.category || d.budgetCategory || d.Category || 'General Expense',
             budgetCategory: d.budgetCategory || d.category || d.Category || ''

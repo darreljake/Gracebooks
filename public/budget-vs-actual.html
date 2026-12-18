@@ -764,7 +764,9 @@
 
     // Exclude transfers and Building Fund from income/expenses - they're in separate collections/restricted funds
     db.collection("income").get().then(s => { 
-      rawActualIncome = s.docs.map(d=>({ ...d.data(), _docId: d.id })).filter(d => {
+      // An entry with no date counts as 2026-01-01, exactly as print-report.html and
+      // Financial Overview treat it (new Date(undefined) used to drop it from every month).
+      rawActualIncome = s.docs.map(d=>({ ...d.data(), _docId: d.id })).map(d => d.date ? d : { ...d, date: '2026-01-01' }).filter(d => {
         // Skip transfers
         if (d.type === 'transfer') return false;
         // Skip Special Project funding; project transparency is handled in the project ledger.
@@ -785,7 +787,7 @@
       // of Cash on Hand / Cash in Bank (see helper above). The live-cash figures
       // below read the raw expenses collection, so real cash movement out of any
       // fund still shows there.
-      rawActualExpense = s.docs.map(d=>({ ...d.data(), _docId: d.id })).filter(d => d.type !== 'transfer' && d.type !== 'deduction-payment' && isReportableSpecialProjectExpense(d));
+      rawActualExpense = s.docs.map(d=>({ ...d.data(), _docId: d.id })).map(d => d.date ? d : { ...d, date: '2026-01-01' }).filter(d => d.type !== 'transfer' && d.type !== 'deduction-payment' && isReportableSpecialProjectExpense(d));
       applyPtEntrySkip();
       renderAll();
     });
