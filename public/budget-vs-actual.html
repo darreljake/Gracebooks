@@ -746,7 +746,11 @@
 
   function init() {
     db.collection("settings").doc("yearsConfig").get().then(doc => {
-        if(doc.exists) availableYears = doc.data().list;
+        if(doc.exists && Array.isArray(doc.data().list)) availableYears = doc.data().list.map(y => parseInt(y, 10)).filter(Number.isFinite);
+        // The current year (and next year, for budget planning) are always offered,
+        // even before someone adds them to yearsConfig - otherwise on 1 January the
+        // selector had no option for today's year and the page showed nothing.
+        [currentYear, currentYear + 1].forEach(y => { if (!availableYears.includes(y)) availableYears.push(y); });
         populateYearSelector();
     });
 

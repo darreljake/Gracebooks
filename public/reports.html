@@ -636,10 +636,11 @@
   // YEAR SELECTOR SETUP
  // YEAR SELECTOR SETUP
   const yearSel = document.getElementById('period-year');
-  for (let y = 2030; y >= 2023; y--) {
+  const today = new Date();
+  // Always reach next year, so the list never runs out (it used to stop at 2030).
+  for (let y = Math.max(2030, today.getFullYear() + 1); y >= 2023; y--) {
     yearSel.innerHTML += `<option value="${y}">${y}</option>`;
   }
-  const today = new Date();
   yearSel.value = String(today.getFullYear());
   document.getElementById('period-month').value = String(today.getMonth());
   document.getElementById('period-quarter').value = String(Math.floor(today.getMonth() / 3) + 1);

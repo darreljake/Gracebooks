@@ -179,14 +179,7 @@
       <div class="page-head-right">
         <div class="year-sel-wrap">
           <span>Year:</span>
-          <select class="year-sel" id="year-sel" onchange="loadObligations()">
-            <option value="2023">2023</option>
-            <option value="2024">2024</option>
-            <option value="2025">2025</option>
-            <option value="2026" selected>2026</option>
-            <option value="2027">2027</option>
-            <option value="2028">2028</option>
-          </select>
+          <select class="year-sel" id="year-sel" onchange="loadObligations()"></select>
         </div>
         <button class="btn treasurer-only" onclick="openAddModal()">+ Add Obligation</button>
       </div>
@@ -231,7 +224,7 @@
     <div class="table-card">
       <div class="table-card-head">
         <h3>Obligations</h3>
-        <span class="muted" id="table-year-label">Showing: 2026</span>
+        <span class="muted" id="table-year-label"></span>
       </div>
       <div class="table-wrap">
         <table>
@@ -370,6 +363,15 @@
     let obligationsData = [];
     let editingId = null;
     let deletingId = null;
+
+    // Year options run from 2023 to next year and default to the current year,
+    // so the page rolls over on 1 January without a code change.
+    (function fillYearSelect() {
+      const sel = document.getElementById('year-sel');
+      const now = new Date().getFullYear();
+      for (let y = now + 1; y >= 2023; y--) sel.innerHTML += `<option value="${y}">${y}</option>`;
+      sel.value = String(now);
+    })();
 
     document.addEventListener('gracebooks-auth-ready', function(e) {
       activeUserProfile = e.detail;
