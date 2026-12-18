@@ -3240,6 +3240,38 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
             </tr>`).join('')
       : '';
 
+    // Every project type: the real expense entries tied to this project (Church Fund funding auto-creates them, "Link
+    // Existing Expense" attaches them), whatever account paid them - before, only Fund Raising / opted-in Activity
+    // Contribution projects showed even their total, and no type listed what was actually spent.
+    const linkedExpenses = allExpenseData
+      .filter(e => e.specialProjectId === project.id && e.type !== 'transfer')
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const linkedExpenseTotal = linkedExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const linkedExpenseRows = linkedExpenses.map(e => {
+      const what = String(e.sub || e.notes || '').trim();
+      const cat = String(e.budgetCategory || e.category || '').trim();
+      const payee = String(e.payee || '').trim();
+      let label = what || cat || 'Expense';
+      if (payee && !label.toLowerCase().includes(payee.toLowerCase())) label += ` (${payee})`;
+      return `
+            <tr>
+              <td class="col-desc indent-2">${escapeHtml(label)} <span style="color:#777;font-size:11px;">${escapeHtml(String(e.date || '').slice(0, 10))}${cat && what ? ' · ' + escapeHtml(cat) : ''}</span></td>
+              <td class="col-sub">₱ ${fmt(e.amount || 0)}</td>
+              <td class="col-main"></td>
+            </tr>`;
+    }).join('');
+    // Collections (type 'Receipt') recorded on a project whose type does not tally proceeds (e.g. the type was changed
+    // later) were silently hidden; list them so no recorded money disappears from the report. Totals above unchanged.
+    const otherReceipts = showsProceeds ? [] : specialProjectEntries
+      .filter(e => e.projectId === project.id && e.type === 'Receipt')
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const otherReceiptRows = otherReceipts.map(r => `
+            <tr>
+              <td class="col-desc indent-2">${escapeHtml(r.party || r.particulars || 'Collection')}${r.party && r.particulars ? ' - ' + escapeHtml(r.particulars) : ''} <span style="color:#777;font-size:11px;">${escapeHtml(r.date || '')}</span></td>
+              <td class="col-sub">₱ ${fmt(r.amount || 0)}</td>
+              <td class="col-main"></td>
+            </tr>`).join('');
+
     return `
       <div class="siksik-container" id="printable-content">
         <div class="rpt-header">
@@ -3289,6 +3321,16 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
           <tr class="section-header"><td colspan="3">Source of Funding</td></tr>
           ${fundingRows || '<tr><td class="indent-1 col-desc" colspan="3" style="color:#aaa;padding:8px 0;">No funding sources recorded.</td></tr>'}
+          ${linkedExpenses.length ? `
+          <tr class="spacer-row"><td colspan="3"></td></tr>
+          <tr class="section-header"><td colspan="3">Actual Expenses (Paid)</td></tr>
+          ${linkedExpenseRows}
+          <tr class="total-row"><td class="col-desc">Total Actual Expenses</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(linkedExpenseTotal)}</td></tr>` : ''}
+          ${otherReceipts.length ? `
+          <tr class="spacer-row"><td colspan="3"></td></tr>
+          <tr class="section-header"><td colspan="3">Collections Recorded</td></tr>
+          ${otherReceiptRows}
+          <tr class="total-row"><td class="col-desc">Total Collections Recorded</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(otherReceipts.reduce((s, r) => s + Number(r.amount || 0), 0))}</td></tr>` : ''}
         </table>
 
         <div class="sig-section">

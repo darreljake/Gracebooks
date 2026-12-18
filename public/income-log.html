@@ -306,17 +306,19 @@
     <label style="font-size:12px; color:#555;">Amount (₱)</label>
     <input type="number" id="edit-inc-amount" min="0.01" step="0.01" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
     <label style="font-size:12px; color:#555;">Type</label>
-    <select id="edit-inc-type" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <select id="edit-inc-type" onchange="syncEditIncAccount()" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
     <label style="font-size:12px; color:#555;">Budget Category (Income Account)</label>
-    <input id="edit-inc-cat" list="edit-inc-cats" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
-    <datalist id="edit-inc-cats"></datalist>
+    <select id="edit-inc-cat" onchange="onEditIncCatChange()" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <input id="edit-inc-cat-other" placeholder="Type the income account" style="display:none; width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:-4px 0 10px;">
     <label style="font-size:12px; color:#555;">Budget Details / Remarks</label>
     <input id="edit-inc-details" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;">
     <label style="font-size:12px; color:#555;">Payment Method</label>
-    <select id="edit-inc-payment" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <select id="edit-inc-payment" onchange="syncEditIncAccount()" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
+    <label style="font-size:12px; color:#555;">Money account (where the money went)</label>
+    <select id="edit-inc-acct" onchange="this.dataset.touched = '1'" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 10px;"></select>
     <label style="font-size:12px; color:#555;">Notes</label>
     <textarea id="edit-inc-notes" rows="2" style="width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:8px; margin:4px 0 6px;"></textarea>
-    <div style="font-size:11px; color:#888; margin-bottom:12px;">The giver is not editable here (it is tied to the tither's record and certificate). To change who gave, delete this entry and enter it again in Income Entry. The account (Cash on Hand / Cash in Bank / fund) follows Type and Payment Method, the same way Income Entry sets it.</div>
+    <div style="font-size:11px; color:#888; margin-bottom:12px;">The giver is not editable here (it is tied to the tither's record and certificate). To change who gave, delete this entry and enter it again in Income Entry. The money account follows Type and Payment Method (as Income Entry sets it) until you pick one yourself.</div>
     <div style="display:flex; gap:10px; justify-content:flex-end;">
       <button class="btn-export" style="background:#999;" onclick="closeEditIncomeModal()">Cancel</button>
       <button class="btn-export" id="edit-inc-save" onclick="saveIncomeEdit()">Save Changes</button>
@@ -555,11 +557,25 @@
     document.getElementById('edit-inc-date').value = r.date || '';
     document.getElementById('edit-inc-amount').value = r.amount != null ? r.amount : '';
     document.getElementById('edit-inc-type').innerHTML = opts(INCOME_TYPES, r.type || '');
-    document.getElementById('edit-inc-cat').value = r.budgetCategory || '';
-    document.getElementById('edit-inc-cats').innerHTML = [...new Set(incomeAccountKeys.concat(['Not in the budget'], rawRecords.map(x => x.budgetCategory).filter(Boolean)))].sort()
-      .map(v => `<option value="${escapeHtml(v)}">`).join('');
+    // A <select> with every income account (a datalist only ever offered the lines matching the text already in the box,
+    // so the account could not be changed). Budget lines first, in budget order; other values used before after them.
+    const curCat = r.budgetCategory || '';
+    const budgetLines = incomeAccountKeys.slice();
+    const others = [...new Set(['Not in the budget'].concat(rawRecords.map(x => x.budgetCategory).filter(Boolean), curCat ? [curCat] : []))].filter(v => !budgetLines.includes(v)).sort();
+    const catOpt = v => `<option value="${escapeHtml(v)}"${v === curCat ? ' selected' : ''}>${escapeHtml(v)}</option>`;
+    document.getElementById('edit-inc-cat').innerHTML = (curCat ? '' : '<option value="" selected>— Choose —</option>')
+      + (budgetLines.length ? `<optgroup label="Budget lines">${budgetLines.map(catOpt).join('')}</optgroup>` : '')
+      + (others.length ? `<optgroup label="Other / used before">${others.map(catOpt).join('')}</optgroup>` : '')
+      + '<option value="__other">Other (type a new one)...</option>';
+    document.getElementById('edit-inc-cat-other').value = '';
+    document.getElementById('edit-inc-cat-other').style.display = 'none';
     document.getElementById('edit-inc-details').value = r.budgetDetails || '';
     document.getElementById('edit-inc-payment').innerHTML = opts(PAYMENT_METHODS, r.payment || '');
+    const curAcct = r.targetAccount || mapTypeToAccount(r.type, r.payment);
+    const acctSel = document.getElementById('edit-inc-acct');
+    acctSel.innerHTML = [...new Set(Object.keys(ACCOUNT_LABELS).concat([curAcct]))].map(a => `<option value="${escapeHtml(a)}"${a === curAcct ? ' selected' : ''}>${escapeHtml(ACCOUNT_LABELS[a] || a)}</option>`).join('');
+    // Picked by hand before (differs from what Type/Payment give): keep it unless the Treasurer changes it.
+    acctSel.dataset.touched = r.targetAccount && r.targetAccount !== mapTypeToAccount(r.type, r.payment) ? '1' : '';
     document.getElementById('edit-inc-notes').value = r.notes || '';
     const warns = [];
     if (r.countSheetId) warns.push('This entry is part of a Sunday count sheet. Changing its amount or date will show "Entries changed since count" on the report - that is expected when correcting a mistake.');
@@ -569,6 +585,19 @@
     w.innerHTML = warns.map(escapeHtml).join('<br>'); w.style.display = warns.length ? 'block' : 'none';
     document.getElementById('editIncomeModal').style.display = 'flex';
   }
+  function onEditIncCatChange() {
+    const other = document.getElementById('edit-inc-cat').value === '__other';
+    const inp = document.getElementById('edit-inc-cat-other');
+    inp.style.display = other ? 'block' : 'none';
+    if (other) inp.focus();
+  }
+  // Type / Payment Method changed: the money account follows them (as Income Entry sets it) unless picked by hand.
+  function syncEditIncAccount() {
+    const sel = document.getElementById('edit-inc-acct');
+    if (sel.dataset.touched) return;
+    const a = mapTypeToAccount(document.getElementById('edit-inc-type').value, document.getElementById('edit-inc-payment').value);
+    if ([...sel.options].some(o => o.value === a)) sel.value = a;
+  }
   function closeEditIncomeModal() { document.getElementById('editIncomeModal').style.display = 'none'; editingIncome = null; }
 
   async function saveIncomeEdit() {
@@ -577,7 +606,9 @@
     const date = document.getElementById('edit-inc-date').value;
     const amount = Math.round((parseFloat(document.getElementById('edit-inc-amount').value) || 0) * 100) / 100;
     const type = document.getElementById('edit-inc-type').value;
-    const budgetCategory = document.getElementById('edit-inc-cat').value.trim();
+    const catSel = document.getElementById('edit-inc-cat').value;
+    const budgetCategory = (catSel === '__other' ? document.getElementById('edit-inc-cat-other').value : catSel).trim();
+    const targetAccount = document.getElementById('edit-inc-acct').value;
     const budgetDetails = document.getElementById('edit-inc-details').value.trim();
     const payment = document.getElementById('edit-inc-payment').value;
     const notes = document.getElementById('edit-inc-notes').value.trim();
@@ -589,10 +620,8 @@
     setIf('date', date); if (Number(before.amount) !== amount) patch.amount = amount;
     setIf('type', type); setIf('budgetCategory', budgetCategory); setIf('budgetDetails', budgetDetails);
     setIf('payment', payment); setIf('notes', notes);
-    if ('type' in patch || 'payment' in patch) {
-      const acct = mapTypeToAccount(type, payment);
-      if (before.targetAccount !== acct) patch.targetAccount = acct;
-    }
+    if (targetAccount && (before.targetAccount || mapTypeToAccount(before.type, before.payment)) !== targetAccount) patch.targetAccount = targetAccount;
+    else if (targetAccount && !before.targetAccount && ('type' in patch || 'payment' in patch)) patch.targetAccount = targetAccount;
     if (!Object.keys(patch).length) { closeEditIncomeModal(); return; }
     if (patch.date) {
       const st = await reportStatusFor(patch.date);

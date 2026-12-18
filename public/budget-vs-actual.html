@@ -1270,8 +1270,8 @@
                 ${scheduleMonthNames.map((mn,mi)=>`<button type="button" onclick="toggleScheduleMonth('${type}','${k}',${mi})" title="${mn}" style="font-size:10px; padding:3px 5px; border-radius:4px; border:1px solid ${schedMonths.includes(mi)?'#922b21':'#ddd'}; background:${schedMonths.includes(mi)?'#922b21':'#fff'}; color:${schedMonths.includes(mi)?'#fff':'#888'}; cursor:pointer; font-weight:700;">${mn.slice(0,3)}</button>`).join('')}
               </span>`;
           html += `<div class="budget-row" style="${isSub ? 'margin-left: 20px;' : ''} flex-wrap: wrap;">
-              <button class="btn-del" onclick="delAcc('${type}','${k}')">×</button>
-              <button class="btn-edit" onclick="renameAccount('${type}','${k}')">✏️</button>
+              <button class="btn-del" onclick="delAcc('${type}', ${escapeHtml(JSON.stringify(k))})">×</button>
+              <button class="btn-edit" title="Rename this account / move it to another folder" onclick="renameAccount('${type}', ${escapeHtml(JSON.stringify(k))})">✏️</button>
               <button class="btn-move" onclick="shiftItem('${type}', ${gIndex}, ${iIndex}, -1)">↑</button>
               <button class="btn-move" onclick="shiftItem('${type}', ${gIndex}, ${iIndex}, 1)">↓</button>
               <label>${isSub ? '└ ' + k.slice(g.main.length + 3) : k}</label>
@@ -2367,22 +2367,97 @@
     renderAll();
   }
 
+  // Rename a budget line: its own (sub account) name and/or its folder. The key is the line's identity everywhere
+  // (budgets/<year>, settings/accountStructure, and the budgetCategory / category stored on each income and expense
+  // entry), so the Treasurer is offered to carry the new name over to the entries and the other years' budgets too -
+  // otherwise entries recorded under the old name would fall out of the line as "unbudgeted".
   async function renameAccount(type, oldKey) {
-    const subName = oldKey.includes(' - ') ? oldKey.split(' - ')[1] : oldKey;
-    const currentFolder = oldKey.includes(' - ') ? oldKey.split(' - ')[0] : "";
-    const newMain = prompt(`Change Folder for "${subName}":`, currentFolder);
-    if(newMain === null) return;
-    const newKey = newMain.trim() !== "" ? `${newMain.trim()} - ${subName}` : subName;
-    budgets[type][newKey] = budgets[type][oldKey]; delete budgets[type][oldKey];
-    const idx = accountOrder[type].indexOf(oldKey); if(idx > -1) accountOrder[type][idx] = newKey;
-    const renSchedField = scheduleField(type);
-    if (budgets[renSchedField] && budgets[renSchedField][oldKey] !== undefined) {
-      budgets[renSchedField][newKey] = budgets[renSchedField][oldKey];
-      delete budgets[renSchedField][oldKey];
-    }
+    if (!activeUserProfile || activeUserProfile.role !== 'Treasurer') return;
+    if (typeof saveTempInputs === 'function') saveTempInputs();
+    const hasMain = oldKey.includes(' - ');
+    const currentFolder = hasMain ? oldKey.split(' - ')[0] : '';
+    const subName = hasMain ? oldKey.slice(currentFolder.length + 3) : oldKey;
+    const clean = t => String(t || '').replace(/\s+/g, ' ').trim();
+    const newSubRaw = prompt(`Bagong pangalan ng account:\n(Folder: ${currentFolder || 'walang folder'})`, subName);
+    if (newSubRaw === null) return;
+    const newSub = clean(newSubRaw).replace(/\s-\s/g, ' – ');
+    if (!newSub) { alert('Hindi puwedeng blangko ang pangalan.'); return; }
+    const newMainRaw = prompt(`Folder (main category) ng "${newSub}":\n(iwanang blangko kung walang folder)`, currentFolder);
+    if (newMainRaw === null) return;
+    const newMain = clean(newMainRaw).replace(/\s-\s/g, ' – ');
+    const newKey = newMain ? `${newMain} - ${newSub}` : newSub;
+    if (newKey === oldKey) return;
+    const allKeys = new Set((accountOrder[type] || []).concat(Object.keys(budgets[type] || {})));
+    if ([...allKeys].some(k => k !== oldKey && k.toLowerCase() === newKey.toLowerCase())) { alert(`May account nang "${newKey}". Pumili ng ibang pangalan.`); return; }
 
-    await db.collection("budgets").doc(currentYear.toString()).set(budgets); 
-    await db.collection("settings").doc("accountStructure").set(accountOrder);
+    // Entries recorded under the old name (all years) and other years' budgets that use it.
+    let incDocs = [], expDocs = [], otherBudgets = [];
+    try {
+      if (type === 'income') {
+        incDocs = (await db.collection('income').where('budgetCategory', '==', oldKey).get()).docs;
+      } else {
+        const [a, b] = await Promise.all([
+          db.collection('expenses').where('category', '==', oldKey).get(),
+          db.collection('expenses').where('budgetCategory', '==', oldKey).get()
+        ]);
+        const seen = new Map(); a.docs.concat(b.docs).forEach(d => seen.set(d.id, d)); expDocs = [...seen.values()];
+      }
+      otherBudgets = (await db.collection('budgets').get()).docs.filter(d => d.id !== currentYear.toString() && d.data() && d.data()[type] && Object.prototype.hasOwnProperty.call(d.data()[type], oldKey));
+    } catch (e) { console.warn('rename lookup', e && e.message); }
+    const nEntries = incDocs.length + expDocs.length;
+    let carry = false;
+    if (nEntries || otherBudgets.length) {
+      carry = confirm(`Papalitan ang "${oldKey}" ng "${newKey}".\n\n` +
+        `May ${nEntries} ${type === 'income' ? 'income' : 'expense'} entr${nEntries === 1 ? 'y' : 'ies'} na naka-record sa lumang pangalan` +
+        `${otherBudgets.length ? ` at ${otherBudgets.length} ibang taon na budget (${otherBudgets.map(d => d.id).join(', ')})` : ''}.\n\n` +
+        `OK = ilipat din sila sa bagong pangalan (recommended, para manatili sila sa line na ito sa reports; magbabago rin ang pangalan sa mga lumang report).\n` +
+        `Cancel = bagong pangalan para sa line lang; ang mga lumang entry ay lalabas bilang Miscellaneous (Unbudgeted).`);
+    } else if (!confirm(`Papalitan ang "${oldKey}" ng "${newKey}"?`)) return;
+
+    const moveKey = (obj) => { if (obj && Object.prototype.hasOwnProperty.call(obj, oldKey)) { obj[newKey] = obj[oldKey]; delete obj[oldKey]; } };
+    moveKey(budgets[type]);
+    moveKey(budgets[scheduleField(type)]);
+    const idx = (accountOrder[type] || []).indexOf(oldKey); if (idx > -1) accountOrder[type][idx] = newKey;
+    try {
+      await db.collection('budgets').doc(currentYear.toString()).set(budgets);
+      await db.collection('settings').doc('accountStructure').set(accountOrder);
+      // Line descriptions follow the line.
+      const descRef = db.collection('settings').doc('budgetLineDescriptions');
+      const descSnap = await descRef.get();
+      if (descSnap.exists && Array.isArray(descSnap.data().items) && descSnap.data().items.some(it => it.side === type && it.key === oldKey)) {
+        await descRef.update({ items: descSnap.data().items.map(it => it.side === type && it.key === oldKey ? { ...it, key: newKey } : it), updatedAt: new Date().toISOString() });
+      }
+      if (carry) {
+        const writes = [];
+        incDocs.forEach(d => writes.push([d.ref, { budgetCategory: newKey }]));
+        expDocs.forEach(d => { const x = d.data(); const u = {}; if (x.category === oldKey) u.category = newKey; if (x.budgetCategory === oldKey) u.budgetCategory = newKey; writes.push([d.ref, u]); });
+        otherBudgets.forEach(d => {
+          const x = d.data(); const u = {};
+          u[type] = { ...x[type] }; moveKey(u[type]);
+          const sf = scheduleField(type); if (x[sf] && Object.prototype.hasOwnProperty.call(x[sf], oldKey)) { u[sf] = { ...x[sf] }; moveKey(u[sf]); }
+          writes.push([d.ref, u]);
+        });
+        for (let i = 0; i < writes.length; i += 400) {
+          const batch = db.batch();
+          writes.slice(i, i + 400).forEach(([ref, u]) => batch.update(ref, u));
+          await batch.commit();
+        }
+      }
+      const user = firebase.auth().currentUser;
+      await db.collection('auditLogs').add({
+        action: 'budget_account_renamed', collection: 'settings', docId: 'accountStructure',
+        summary: `Renamed ${type} account "${oldKey}" to "${newKey}"${carry ? ` (also moved ${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} and ${otherBudgets.length} other year budget(s))` : ' (line only)'}`,
+        before: { side: type, key: oldKey }, after: { side: type, key: newKey, entriesMoved: carry ? nEntries : 0, otherBudgetsMoved: carry ? otherBudgets.map(d => d.id) : [] },
+        actorUid: user ? user.uid : '', actorEmail: user ? user.email : '', actorName: activeUserProfile.name || '', actorRole: activeUserProfile.role, createdAt: new Date().toISOString()
+      }).catch(e => console.warn('audit', e && e.message));
+    } catch (e) {
+      console.error(e);
+      alert('Hindi natapos ang pag-rename: ' + (e && e.message ? e.message : 'unknown error') + '\nI-reload ang page at subukan ulit.');
+      return;
+    }
+    if (carry && nEntries) { alert(`✅ Na-rename. ${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} ang inilipat sa bagong pangalan - ire-reload ang page.`); location.reload(); return; }
+    renderSetupList();
+    renderAll();
   }
 
   function openCatModal(type) {
