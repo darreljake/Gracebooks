@@ -1326,8 +1326,11 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   db.collection("settings").doc("yearsConfig").get().then(doc => {
     let availableYears = [2024, 2025, 2026]; // Default fallback
     if(doc.exists && doc.data().list) {
-      availableYears = doc.data().list;
+      availableYears = doc.data().list.map(y => parseInt(y, 10)).filter(Number.isFinite);
     }
+    // Always offer the current year, even before it is added to yearsConfig
+    // (on 1 January the selector otherwise had no option for today's year).
+    if (!availableYears.includes(now.getFullYear())) availableYears.push(now.getFullYear());
     
     const currentVal = yrSel.value;
     yrSel.innerHTML = "";

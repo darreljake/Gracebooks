@@ -519,8 +519,10 @@
       let availableYears = [currentYear - 1, currentYear, currentYear + 1];
       try {
           const ySnap = await db.collection('settings').doc('yearsConfig').get();
-          if(ySnap.exists && ySnap.data().list) availableYears = ySnap.data().list;
+          if(ySnap.exists && ySnap.data().list) availableYears = ySnap.data().list.map(y => parseInt(y, 10)).filter(Number.isFinite);
       } catch(e) {}
+      // Always offer the current year, even before it is added to yearsConfig.
+      if (!availableYears.includes(currentYear)) availableYears.push(currentYear);
       yrSel.innerHTML = availableYears.sort((a,b)=>b-a).map(y => `<option value="${y}">${y}</option>`).join('');
       yrSel.value = currentYear;
       

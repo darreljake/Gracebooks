@@ -1208,8 +1208,10 @@
           // Kunin ang available years mula sa database para same sa budget-vs-actual
           const ySnap = await getDoc(doc(db, 'settings', 'yearsConfig'));
           if(ySnap.exists() && ySnap.data().list) {
-              availableYears = ySnap.data().list;
+              availableYears = ySnap.data().list.map(y => parseInt(y, 10)).filter(Number.isFinite);
           }
+          // Always offer the current year, even before it is added to yearsConfig.
+          if (!availableYears.includes(currentYear)) availableYears.push(currentYear);
 
           yrSel.innerHTML = "";
           availableYears.sort((a,b)=>b-a).forEach(y => {
