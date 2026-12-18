@@ -955,3 +955,8 @@ Status: Done (code side); deploys with the push to main (hosting + **firestore.r
 - Select All checkbox in the ✔ header; Role/Type of every row is now editable (and kept by Save as Default Template).
 - Fixed: save read the unsorted template by the sorted table's index, so with allowances at Week 5 rows were saved with the wrong role/type.
 - Verified with a stubbed Firestore in Playwright (Week 5 save maps correctly, 13th month rows/tithes/mapping, Select All, template excludes 13th month).
+
+## Reports / Budget vs Actual: Jan-Feb 2026 income matches Print Report again (2026-12-18)
+- **Cause:** `reports.html` read income and expenses with `orderBy('date','desc').limit(1000)`, so only the 1,000 newest entries were loaded. With the Jan-Feb 2026 Excel uploads the year passed 1,000 entries and the oldest months (January, February) silently lost entries. `orderBy('date')` also dropped any entry with no `date` field, which `print-report.html` counts as 2026-01-01.
+- **Fix:** `reports.html` now reads the whole `income`/`expenses` collections (same as `print-report.html` and `budget-vs-actual.html`), and an undated entry counts as 2026-01-01 there and in `budget-vs-actual.html`'s actuals (previously `new Date(undefined)` left it out of every month), matching Print Report / Financial Overview / Council Dashboard.
+- Print Report itself is unchanged.
