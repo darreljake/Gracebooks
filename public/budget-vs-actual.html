@@ -3053,7 +3053,7 @@
   let dirty = false;
   let draftMeta = null;
   let manualLines = [];              // new lines typed by the Treasurer, not based on any record: { id, side, main, name, amount, note, desc, confirm }
-  let fcState = { mode: 'last', opening: null, fund: Array(12).fill(0) };   // Cash forecast tab (what-if fundraising is never part of the budget)
+  let fcState = { mode: 'last', opening: null, target: null, fund: Array(12).fill(0) };   // Cash forecast tab (target = wanted ending balance on Dec 31; null = same as the beginning balance) (what-if fundraising is never part of the budget)
   let histMonAll = {};               // year -> historicalMonthly docs (read on demand for the Cash forecast); [] = none
 
   const settings = () => ({
@@ -3485,7 +3485,11 @@
     //            left, one month before the leanest month. If money runs out early although the year balances (low opening
     //            cash, lean first months), the plan is a little larger than the gap: `timingExtra` comes back later.
     //  cushion = optional extra so that one month of spending stays on hand at every month-end.
-    const gap = Math.max(0, Math.ceil((te - ti - 0.005) / 1000) * 1000);
+    // Owner rule: the year must not eat up the money we start with. The Treasurer sets the wanted ending balance on Dec 31
+    // (default = the same as the beginning balance); fundraising needed = what it takes to end the year there.
+    const target = fcState.target !== null ? (Number(fcState.target) || 0) : opening;
+    const endNoFund = opening + ti - te;
+    const gap = Math.max(0, Math.ceil((target - endNoFund - 0.005) / 1000) * 1000);
     const cumTo = (pl, i) => { let t = 0; for (let k = 0; k <= i; k++) t += pl[k]; return t; };
     // One fundraiser per dip, big enough for the rest of the year (not a string of small top-ups month after month).
     const fill = (pl, floor, rs) => { if (!(avgExp > 0)) return; for (let i = 0; i < 12; i++) { const c = baseCash[i] + cumTo(pl, i); if (c < floor) {
@@ -3513,7 +3517,7 @@
     const short = rows.filter((r, i) => baseCash[i] < safe && avgExp > 0).map(r => r.i);
     const low = rows.reduce((m, r) => (r.cash < m.cash ? r : m), rows[0]);
     const planLow = planRows.reduce((m, r) => (r.cash < m.cash ? r : m), planRows[0]);
-    return { rows, planRows, usedWhatIf: useFund !== place, ti, te, opening, autoOpen, avgExp, safe, pi, pe, place, reasons, plan, gap, timingExtra: Math.max(0, planned - gap), cushion, cushionPlace, out, short, firstShort: short.length ? short[0] : -1, low, planLow, suggested: planned, baseCash };
+    return { rows, planRows, usedWhatIf: useFund !== place, ti, te, opening, target, targetIsOpening: fcState.target === null, endNoFund, endWithPlan: endNoFund + planned, autoOpen, avgExp, safe, pi, pe, place, reasons, plan, gap, timingExtra: Math.max(0, planned - gap), cushion, cushionPlace, out, short, firstShort: short.length ? short[0] : -1, low, planLow, suggested: planned, baseCash };
   }
   function forecastHtml(fc, editable) {
     const cls = editable ? 'wiz-table wz-t' : '';
@@ -3531,7 +3535,8 @@
     let adv = '';
     if (fc.avgExp <= 0) adv = 'Walang proposed expense pa, kaya hindi pa makalkula ang cash level.';
     else {
-      adv = fc.gap ? `Kulang ang regular giving ng <strong>${peso(fc.gap)}</strong> para mag-balance ang budget - ito ang <strong>fundraising target</strong> na ilalagay sa budget. ` : 'Sapat ang regular giving para sa planned spending (walang fundraising target). ';
+      adv = `Beginning balance ${cashPeso(fc.opening)} + regular giving ${peso(fc.ti)} - gastos ${peso(fc.te)} = <strong>${cashPeso(fc.endNoFund)}</strong> sa Dec 31 kung walang fundraiser. Target ending balance: <strong>${cashPeso(fc.target)}</strong>${fc.targetIsOpening ? ' (kapareho ng beginning)' : ''}. `;
+      adv += fc.gap ? `Kaya ang <strong>fundraising target</strong> na ilalagay sa budget: <strong>${peso(fc.gap)}</strong>. ` : 'Walang fundraising target na kailangan. ';
       if (fc.out.length) adv += `Kung walang fundraiser, mauubos ang cash sa: <strong>${esc(fc.out.map(i => MONTHS_LONG[i]).join(', '))}</strong>. `;
       adv += fc.plan.length ? `<br>Mungkahing fundraiser: ${fc.plan.map(r => `<strong>${MONTHS_LONG[r.at]}</strong> - ${peso(r.need)}${r.at !== r.short ? ` (bago ang ${MONTHS_LONG[r.short]})` : ''}`).join('; ')}. Kabuuan: <strong>${peso(fc.suggested)}</strong>${fc.timingExtra ? ` (${peso(fc.timingExtra)} higit sa target dahil maagang nauubos ang cash - babalik ito bago matapos ang taon)` : ''}.` : '<br>Hindi mauubos ang cash sa alinmang buwan.';
       if (fc.cushion > 0) adv += `<br><span class="wz-muted">Optional cushion: para may 1 buwang gastos (${peso(fc.safe)}) sa katapusan ng bawat buwan, dagdag na ${peso(fc.cushion)}.</span>`;
@@ -3548,7 +3553,8 @@
     let h = `<div class="wz-note">Hinuhulaan dito kung <strong>magkano ang posibleng pumasok at lumabas bawat buwan</strong> ng ${year} base sa nakaraang mga taon, para makita kung anong mga buwan ang kulang ang cash at saan dapat ilagay nang estratehiko ang mga fundraising. Ang mga halagang "Planned fundraising" ay <strong>what-if lang</strong> - hindi sila idinadagdag sa budget (gawin iyon sa income line / Miscellaneous review).</div>
       <div class="wz-toolbar-lite"><label>Hulaan ayon sa:
         <select id="wz-fc-mode" class="wz-sel" data-fc="mode"><option value="last"${fcState.mode === 'last' ? ' selected' : ''}>Pasok ng nakaraang taon (bawat buwan)</option><option value="avg"${fcState.mode === 'avg' ? ' selected' : ''}>Average ng basis years (bawat buwan)</option></select></label>
-        <label>Opening cash (Jan 1): <input type="number" id="wz-fc-open" class="wiz-input wz-amt" data-fc="opening" value="${Math.round(fc.opening)}" style="width:130px;"></label>
+        <label>Beginning balance (Jan 1): <input type="number" id="wz-fc-open" class="wiz-input wz-amt" data-fc="opening" value="${Math.round(fc.opening)}" style="width:130px;"></label>
+        <label>Target ending balance (Dec 31): <input type="number" id="wz-fc-target" class="wiz-input wz-amt" data-fc="target" value="${fcState.target === null ? '' : Math.round(fcState.target)}" placeholder="${Math.round(fc.opening)} (same as beginning)" style="width:170px;"></label>
         <button type="button" class="smart-btn" data-wz="fcapply">Use suggested fundraising</button>
         <button type="button" class="smart-btn" data-wz="fcclear">Clear what-if</button></div>`;
     pane.innerHTML = h + forecastHtml(fc, true);
@@ -3557,6 +3563,7 @@
     const t = e.target, f = t.dataset.fc; if (!f) return;
     if (f === 'mode') fcState.mode = t.value === 'avg' ? 'avg' : 'last';
     else if (f === 'opening') fcState.opening = t.value === '' ? null : Number(t.value) || 0;
+    else if (f === 'target') fcState.target = t.value === '' ? null : Number(t.value) || 0;
     else if (f === 'fund') fcState.fund[Number(t.dataset.m)] = Math.max(0, Math.round(Number(t.value) || 0));
     else return;
     markDirty(); renderCash();
@@ -3805,7 +3812,7 @@
     prevBudget = { income: (pb && pb.income) || {}, expense: (pb && pb.expense) || {} };
     savedMap = { income: {}, expense: {} };
     ((map && map.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.histKey) savedMap[i.side][i.histKey] = i.target; });
-    lineState = { income: {}, expense: {} }; miscState = {}; draftMeta = null; manualLines = []; fcState = { mode: 'last', opening: null, fund: Array(12).fill(0) }; histMonAll = {};
+    lineState = { income: {}, expense: {} }; miscState = {}; draftMeta = null; manualLines = []; fcState = { mode: 'last', opening: null, target: null, fund: Array(12).fill(0) }; histMonAll = {};
     if (draft) {
       if (draft.basisYears) $('wz-basis').value = String(draft.basisYears);
       if (Number.isFinite(Number(draft.inflation))) $('wz-infl').value = String(draft.inflation);
@@ -3818,6 +3825,7 @@
       if (draft.cash && typeof draft.cash === 'object') {
         if (['last', 'avg'].includes(draft.cash.mode)) fcState.mode = draft.cash.mode;
         if (draft.cash.opening !== null && draft.cash.opening !== undefined && Number.isFinite(Number(draft.cash.opening))) fcState.opening = Number(draft.cash.opening);
+        if (draft.cash.target !== null && draft.cash.target !== undefined && Number.isFinite(Number(draft.cash.target))) fcState.target = Number(draft.cash.target);
         if (Array.isArray(draft.cash.fund)) fcState.fund = Array.from({ length: 12 }, (_, i) => Math.round(Number(draft.cash.fund[i]) || 0));
       }
       (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '' }; });
@@ -3841,7 +3849,7 @@
       return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
     });
     const manualOut = manualLines.filter(m => m.name).map(m => ({ id: m.id, side: m.side, main: m.main || '', name: m.name, amount: Math.round(Number(m.amount) || 0), note: String(m.note || '').slice(0, 300), desc: String(m.desc || '').slice(0, 500), confirm: !!m.confirm }));
-    return { year, basisYears: settings().basis, manual: manualOut, cash: { mode: fcState.mode, opening: fcState.opening === null ? null : Math.round(Number(fcState.opening) || 0), fund: fcState.fund.map(v => Math.round(Number(v) || 0)) }, inflation: Number.isFinite(settings().infl) ? settings().infl : 0,
+    return { year, basisYears: settings().basis, manual: manualOut, cash: { mode: fcState.mode, opening: fcState.opening === null ? null : Math.round(Number(fcState.opening) || 0), target: fcState.target === null ? null : Math.round(Number(fcState.target) || 0), fund: fcState.fund.map(v => Math.round(Number(v) || 0)) }, inflation: Number.isFinite(settings().infl) ? settings().infl : 0,
       curYear: new Date().getFullYear(), curCutoff: settings().cutoff, curMode: settings().curMode,
       lines: linesOut, misc: miscOut, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' }, ...(extra || {}) };
   }
@@ -3984,7 +3992,7 @@
     const R = fc.planRows, anyFund = R.some(r => r.fund);
     const fundSum = R.reduce((t, r) => t + r.fund, 0);
     const maxC = Math.max(1, ...R.map(r => Math.abs(r.cash)));
-    let h = `<div class="howto"><b>How to read this page.</b> Church money does not come in evenly - some months are bigger (Christmas, anniversaries) and some are lean. Using how money came in and went out month by month ${fcState.mode === 'avg' ? 'in the past years' : `in ${fc.pi.used.join(', ') || 'the last recorded year'}`}, this shows <b>how much money we will probably have left at the end of each month</b> of ${year}${anyFund ? ', with the fundraisers below' : ''}, starting from about <b>${cashPeso(fc.opening)}</b> on hand on January 1.
+    let h = `<div class="howto"><b>How to read this page.</b> Church money does not come in evenly - some months are bigger (Christmas, anniversaries) and some are lean. Using how money came in and went out month by month ${fcState.mode === 'avg' ? 'in the past years' : `in ${fc.pi.used.join(', ') || 'the last recorded year'}`}, this shows <b>how much money we will probably have left at the end of each month</b> of ${year}${anyFund ? ', with the fundraisers below' : ''}, starting from about <b>${cashPeso(fc.opening)}</b> on hand on January 1 (the beginning balance).
       <div class="stand-key">${['green', 'yellow', 'red', 'black'].map(c => `<span class="pill ${STAND[c][1]}">${STAND[c][0]}</span> ${{ green: 'enough for 3 months or more of spending', yellow: 'enough for 1 to 3 months', red: 'less than 1 month - be careful', black: 'less than half a month' }[c]}`).join('<br>')}</div></div>`;
     h += `<table class="plain"><thead><tr><th>Month</th><th class="n">Money in</th><th class="n">Money out</th>${anyFund ? '<th class="n">Fundraiser</th>' : ''}<th>Money left at month-end</th><th>How we stand</th></tr></thead><tbody>`;
     R.forEach(r => {
@@ -3996,12 +4004,12 @@
     if (fc.usedWhatIf) {
       adv = `<p>The table uses the fundraisers the Treasurer planned (<b>${peso(fundSum)}</b> in all).${fc.gap && fundSum < fc.gap ? ` That is <b class="bad">${peso(fc.gap - fundSum)} less</b> than the ${peso(fc.gap)} the budget needs.` : ''} The leanest month is <b>${MONTHS_LONG[fc.planLow.i]}</b> (about ${cashPeso(fc.planLow.cash)} left).</p>`;
     } else if (!fc.plan.length) {
-      adv = `<p>Good news: regular giving covers the planned spending, and money does not run out in any month of ${year}. No fundraiser is needed to keep the bills paid. The leanest month is <b>${MONTHS_LONG[fc.low.i]}</b> (about ${cashPeso(fc.low.cash)} left).</p>`;
+      adv = `<p>Good news: we end ${year} with about ${cashPeso(fc.endNoFund)} (the target is ${cashPeso(fc.target)}), and money does not run out in any month. No fundraiser is needed. The leanest month is <b>${MONTHS_LONG[fc.low.i]}</b> (about ${cashPeso(fc.low.cash)} left).</p>`;
     } else {
-      adv = `<p>${fc.gap ? `The budget needs <b>${peso(fc.gap)}</b> from fundraisers (page 2). ` : ''}We suggest holding them here, a month <i>before</i> money runs low, so the money is in when it is needed:</p><ul class="points">${fc.plan.map(r => r.at === r.short
+      adv = `<p>${fc.gap ? `The budget needs <b>${peso(fc.gap)}</b> from fundraisers to end ${year} with ${cashPeso(fc.target)} (page 2). ` : ''}We suggest holding them here, a month <i>before</i> money runs low, so the money is in when it is needed:</p><ul class="points">${fc.plan.map(r => r.at === r.short
         ? `<li><b>${MONTHS_LONG[r.at]}</b> - aim for about <b>${peso(r.need)}</b>, as early in the month as possible.</li>`
         : `<li><b>${MONTHS_LONG[r.at]}</b> - aim for about <b>${peso(r.need)}</b>, before money runs low in ${MONTHS_LONG[r.short]}.</li>`).join('')}</ul>
-        <p>Total: <b>${peso(fc.suggested)}</b>.${fc.timingExtra ? ` This is ${peso(fc.timingExtra)} more than the budget needs, because money runs low early in the year before the bigger months come in. The extra is not spent - it is still with us at the end of ${year}.` : ''}</p>`;
+        <p>Total: <b>${peso(fc.suggested)}</b>.${fc.timingExtra ? ` This is ${peso(fc.timingExtra)} more than the budget needs, because money runs low early in the year before the bigger months come in. The extra is not spent - we would end ${year} with about ${cashPeso(fc.endWithPlan)}.` : ''}</p>`;
     }
     if (fc.cushion > 0) adv += `<p class="note">Optional: to also keep at least one month of spending (about ${peso(fc.safe)}) on hand at the end of every month, about ${peso(fc.cushion)} more would be needed. This is a safety cushion, not part of the budget.</p>`;
     h += `<div class="advice"><h3 style="margin-top:0">When should we hold fundraisers?</h3>${adv}</div><p class="note">This is a guide, not a promise - real months can be different.</p>`;
@@ -4121,9 +4129,10 @@
     const pts = [];
     pts.push(`We expect to receive <b>${peso(ti)}</b> in ${year} from our regular giving${T.income.budget ? ` - ${moreLess(ti, T.income.budget)} (${peso(T.income.budget)})` : ''}.`);
     pts.push(`We plan to spend <b>${peso(te)}</b>${T.expense.budget ? ` - ${moreLess(te, T.expense.budget)} (${peso(T.expense.budget)})` : ''}.`);
+    pts.push(`We start ${year} with about <b>${cashPeso(fcs.opening)}</b> and aim to end it with <b>${cashPeso(fcs.target)}</b>${fcs.targetIsOpening ? ' - the same amount, so the year does not use up what we have' : ''}.`);
     pts.push(gap > 0
-      ? `That is <b class="bad">${peso(te - ti)} short</b>, so the budget includes <b>${peso(gap)} to raise through fundraisers</b>. With it, money in equals money out (page ${P.budget}).`
-      : `That leaves an expected <b class="good">surplus of ${peso(net)}</b> - no fundraising is needed to balance the budget.`);
+      ? `Regular giving alone would leave us with ${cashPeso(fcs.endNoFund)} on December 31, so the budget includes <b>${peso(gap)} to raise through fundraisers</b> (page ${P.budget}).`
+      : `Regular giving alone leaves us with about <b class="good">${cashPeso(fcs.endNoFund)}</b> on December 31 - no fundraising is needed to reach the target.`);
     if (prevInfo && T.income.cmp) pts.push(`How ${prevYear} went${part ? ` (${span})` : ''}: for every ₱100 we planned to receive, ₱${(T.income.actual / T.income.cmp * 100).toFixed(0)} came in; for every ₱100 we planned to spend, we spent ₱${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'} (page ${P.budget}).`);
     if (fcs.avgExp > 0) pts.push(fcs.reasons.length
       ? `Best months for the fundraisers: <b>${[...new Set(fcs.reasons.map(r => MONTHS_LONG[r.at]))].join(', ')}</b> - before the months when money runs low (page ${P.month}).`
@@ -4133,12 +4142,13 @@
       <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (recorded up to ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from ${restSpan} ${prevYear - 1}`) : ''}.` : ''}</div>
       <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti + gap)}</span><span class="small">${gap ? `${peso(ti)} regular giving + ${peso(gap)} fundraising` : esc(moreLess(ti, T.income.budget))}</span></div>
       <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${esc(moreLess(te, T.expense.budget))}</span></div>
-      <div class="card" style="border-top-color:${gap ? '#e67e22' : '#1e8449'}">${gap ? 'Fundraising needed' : 'Expected surplus'}<span class="big ${gap ? '' : 'good'}">${peso(gap || net)}</span><span class="small">${gap ? 'to balance the budget' : 'coming in minus going out'}</span></div></div>
+      <div class="card" style="border-top-color:${gap ? '#e67e22' : '#1e8449'}">${gap ? 'Fundraising needed' : 'Ending balance (Dec 31)'}<span class="big ${gap ? '' : 'good'}">${gap ? peso(gap) : cashPeso(fcs.endNoFund)}</span><span class="small">${gap ? `to end ${year} with ${cashPeso(fcs.target)}` : `target ${cashPeso(fcs.target)}`}</span></div></div>
       <div class="glossary"><b>How to read this proposal</b><dl>
         <dt>Budget</dt><dd>our plan - how much we expect to receive and spend in a year</dd>
         <dt>Actual</dt><dd>what really came in or was really spent</dd>
         <dt>Proposed</dt><dd>the plan we are asking the Committee to approve for ${year}</dd>
-        <dt>Fundraising needed</dt><dd>what regular giving does not cover; we plan fundraisers to raise it</dd></dl></div>
+        <dt>Beginning / ending balance</dt><dd>the money we have on January 1 / on December 31</dd>
+        <dt>Fundraising needed</dt><dd>what we must raise through fundraisers to end the year with the balance we want</dd></dl></div>
       <h3>In short</h3><ul class="points">${pts.map(p => `<li>${p}</li>`).join('')}</ul>
       ${problems.length ? `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>` : ''}
       <div class="toc"><b>Inside this proposal</b><br>${P.glance}. At a glance (this page)<br>${P.budget}. The ${year} budget - the final totals in one table<br>${P.share}. Out of every ₱100, and what changed the most<br>${P.decide}. Decisions needed<br>${P.month}. Month by month - when to hold fundraisers<br>${P.lines}. Line by line - ${prevYear} budget, ${prevYear} actual and ${year} proposed, with what each line is for${tech ? '<br>Technical pages A-D (for the Treasurer and Auditor): how each line was worked out, details and formulas' : ''}</div></div>`;
@@ -4147,17 +4157,19 @@
     const bRow = (g, isInc) => `<tr><td>${esc(g.m)}</td><td class="n">${g.budget ? peso(g.budget) : '–'}</td><td class="n">${prevInfo ? peso(prevVal(g)) : '–'}</td><td>${prevInfo ? status(g, isInc) : ''}</td><td class="n"><b>${peso(g.prop)}</b></td></tr>`;
     h += `<div class="page"><h2>${P.budget}. The ${year} budget</h2><div class="sub">The whole budget in one table: what we planned for ${prevYear}, what ${hasFull ? `we expect for the whole of ${prevYear}` : `really happened${soFar}`}, and what we propose for ${year}. Each line is on page ${P.lines}.</div>
       <table class="plain final"><thead><tr><th></th><th class="n">${prevYear} budget</th><th class="n">${esc(prevCol)}</th><th>How ${prevYear} went</th><th class="n">${year} proposed</th></tr></thead><tbody>
+      <tr class="tot"><td>Beginning balance (January 1, ${year})${fcs.autoOpen !== null && fcState.opening === null ? ' <span class="note">(cash on hand now)</span>' : ''}</td><td></td><td></td><td></td><td class="n">${cashPeso(fcs.opening)}</td></tr>
       <tr class="grp-row"><td colspan="5">MONEY COMING IN</td></tr>
       ${G.income.map(g => bRow(g, true)).join('')}
-      ${gap ? `<tr class="fund-row"><td><b>Fundraising needed</b> <span class="note">(to be raised through fundraisers - see page ${P.month} for when)</span></td><td class="n">–</td><td class="n">–</td><td></td><td class="n"><b>${peso(gap)}</b></td></tr>` : ''}
+      ${gap ? `<tr class="fund-row"><td><b>Fundraising needed</b> <span class="note">(to end the year with ${cashPeso(fcs.target)} - see page ${P.month} for when)</span></td><td class="n">–</td><td class="n">–</td><td></td><td class="n"><b>${peso(gap)}</b></td></tr>` : ''}
       <tr class="tot"><td>Total money coming in</td><td class="n">${peso(T.income.budget)}</td><td class="n">${prevInfo ? peso(prevVal(T.income)) : '–'}</td><td></td><td class="n">${peso(ti + gap)}</td></tr>
       <tr class="grp-row"><td colspan="5">MONEY GOING OUT</td></tr>
       ${G.expense.map(g => bRow(g, false)).join('')}
       <tr class="tot"><td>Total money going out</td><td class="n">${peso(T.expense.budget)}</td><td class="n">${prevInfo ? peso(prevVal(T.expense)) : '–'}</td><td></td><td class="n">${peso(te)}</td></tr>
-      <tr class="tot grand"><td>${gap ? 'Balance (after fundraising)' : 'Surplus'}</td><td class="n">${cashPeso(T.income.budget - T.expense.budget)}</td><td class="n">${prevInfo ? cashPeso(prevVal(T.income) - prevVal(T.expense)) : '–'}</td><td></td><td class="n">${cashPeso(ti + gap - te)}</td></tr>
+      <tr class="tot"><td>Money in minus money out</td><td class="n">${cashPeso(T.income.budget - T.expense.budget)}</td><td class="n">${prevInfo ? cashPeso(prevVal(T.income) - prevVal(T.expense)) : '–'}</td><td></td><td class="n">${cashPeso(ti + gap - te)}</td></tr>
+      <tr class="tot grand"><td>Ending balance (December 31, ${year})</td><td></td><td></td><td></td><td class="n">${cashPeso(fcs.opening + ti + gap - te)}</td></tr>
       </tbody></table>
       ${part ? `<p class="note">"How ${prevYear} went" compares ${span} actual with the plan for those same months.</p>` : ''}
-      ${gap ? `<div class="advice"><b>Why fundraising is in the budget:</b> regular giving (${peso(ti)}) does not cover the planned spending (${peso(te)}). The difference, <b>${peso(gap)}</b>${gap !== te - ti ? ` (rounded up to the nearest ₱1,000)` : ''}, is the amount our fundraisers need to raise in ${year}.</div>` : ''}</div>`;
+      <div class="advice"><b>How the fundraising target is worked out:</b> we start with ${cashPeso(fcs.opening)}, regular giving brings in ${peso(ti)} and we plan to spend ${peso(te)}, so without fundraisers we would end ${year} with <b>${cashPeso(fcs.endNoFund)}</b>. We want to end with <b>${cashPeso(fcs.target)}</b>${fcs.targetIsOpening ? ' (the same as we start with)' : ''}. ${gap ? `The difference, <b>${peso(gap)}</b> (rounded up to the nearest ₱1,000), is what our fundraisers need to raise.` : 'That is already reached, so no fundraising is needed.'}</div></div>`;
 
     // ── Page 3: out of every ₱100 + the biggest changes (instead of a bar per group, which repeated page 2) ──
     const bigCh = SIDES.flatMap(side => changes(side).slice(0, 4).map(x => ({ ...x, side }))).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
@@ -4170,10 +4182,9 @@
       const a = additions().find(x => x.it.id === i.id); const st = miscState[i.id] || {};
       return `<tr><td>${esc(i.label)} <span class="note">(${i.side === 'income' ? 'coming in' : 'going out'})</span></td><td class="note">${allYears.slice(-3).map(yi => Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–').join(' / ')}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
     h += `<div class="page"><h2>${P.decide}. Decisions needed</h2><div class="sub">What the Committee should look at before the budget is final.</div>`;
-    if (gap) h += `<h3>Fundraising target</h3><p>Approve a fundraising target of <b>${peso(gap)}</b> for ${year}, and the fundraiser months on page ${P.month}.</p>`;
+    h += `<h3>Ending balance and fundraising target</h3><p>Approve the target ending balance of <b>${cashPeso(fcs.target)}</b> on December 31, ${year}${gap ? `, the fundraising target of <b>${peso(gap)}</b>, and the fundraiser months on page ${P.month}` : ' (reached without fundraising)'}.</p>`;
     if (conf.length) h += `<h3>Waiting for the District / Annual Conference</h3><table class="plain"><thead><tr><th>Line</th><th class="n">Amount for now</th><th>Notes</th></tr></thead><tbody>${conf.map(x => `<tr><td>${esc(x.k)}</td><td class="n">${peso(x.p)}</td><td class="note">${esc(x.st.note || '')}</td></tr>`).join('')}</tbody></table>`;
     if (incl.length) h += `<h3>Items from outside the budget that we propose to add</h3><p class="note">These were received or spent outside the budget in past years and are likely to happen again, so we plan for them.</p>${miscList(incl, true)}`;
-    if (!gap && !conf.length && !incl.length) h += '<p>Nothing is waiting for a decision.</p>';
     h += '</div>';
 
     // ── Page 5: month by month ──
@@ -4272,7 +4283,7 @@
       <li><b>Growth (geometric / CAGR):</b> the steady yearly growth rate that takes the first year's amount to the last year's amount. Good for giving that grows steadily, like tithes.</li>
       <li><b>Growth (arithmetic mean):</b> the simple average of each year's % change. Close to the geometric rate when growth is steady; higher when some years jumped.</li>
       <li><b>Fixed:</b> the same as this year's budget (e.g. salaries already agreed).</li>
-      <li><b>Fundraising needed:</b> planned spending minus regular giving, rounded up to the nearest ₱1,000. The month-by-month page places it before the months when money would run out; if money runs out early even though the year balances, a little more is needed early (it comes back later in the year).</li>
+      <li><b>Fundraising needed:</b> target ending balance minus (beginning balance + regular giving - planned spending), rounded up to the nearest ₱1,000. The target defaults to the beginning balance, so the year does not use up the money we start with. The month-by-month page places it before the months when money would run out; if money runs out early even though the year balances, a little more is needed early (it comes back later in the year).</li>
       <li><b>Unbudgeted items:</b> "likely again" means it happened last year and in at least 2 of the last 3 years (or in 3 or more months last year). This only uses the item's own record; the Treasurer makes the final call.</li></ul></div>`;
 
     }
