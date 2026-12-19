@@ -3059,19 +3059,27 @@
   const settings = () => ({
     basis: parseInt($('wz-basis').value, 10) || 3,
     infl: parseFloat($('wz-infl').value),
-    cutoff: parseInt($('wz-cutoff').value, 10) || 0,
+    cutoff: $('wz-cutoff').value === 'today' ? 'today' : (parseInt($('wz-cutoff').value, 10) || 0),
     curMode: $('wz-curmode').value || 'est'
   });
   const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const monthSpan = (a, b) => a > b ? '' : (a === b ? MONTHS[a - 1] : `${MONTHS[a - 1]}-${MONTHS[b - 1]}`);
   const lastDay = (y, m) => new Date(y, m, 0).getDate();
   // In-progress year: how its basis figure was made, in a few words (for headers / notes).
+  // The in-progress year's cutoff can be a month-end or "today" (yi.cutDay = day of the cutoff month, 0 = whole month).
+  const mfOf = yi => yi.cutDay ? yi.cutoff - 1 + yi.cutDay / lastDay(yi.y, yi.cutoff) : yi.cutoff;   // months counted (fractional)
+  const spanOf = yi => yi.cutDay ? (yi.cutoff > 1 ? `Jan-${MONTHS[yi.cutoff - 1]} ${yi.cutDay}` : `Jan 1-${yi.cutDay}`) : monthSpan(1, yi.cutoff);
+  const restOf = yi => yi.cutDay ? `${MONTHS[yi.cutoff - 1]} ${yi.cutDay + 1}-${lastDay(yi.y, yi.cutoff)}${yi.cutoff < 12 ? ', ' + monthSpan(yi.cutoff + 1, 12) : ''}` : monthSpan(yi.cutoff + 1, 12);
+  const cutDateOf = yi => `${MONTHS_LONG[yi.cutoff - 1]} ${yi.cutDay || lastDay(yi.y, yi.cutoff)}`;
+  const cutIso = yi => `${yi.y}-${String(yi.cutoff).padStart(2, '0')}-${String(yi.cutDay || lastDay(yi.y, yi.cutoff)).padStart(2, '0')}`;
+  // Sign colours (owner request): negative red, positive green.
+  const sgn = (v, txt) => Math.abs(v) < 0.005 ? txt : `<span style="color:${v < 0 ? '#c0392b' : '#1e8449'};">${txt}</span>`;
   function curLabel(yi, actualOnly) {
     if (!yi || !yi.isCurrent || !yi.partial) return '';
-    const a = monthSpan(1, yi.cutoff) + ' actual';
+    const a = spanOf(yi) + ' actual';
     if (actualOnly || yi.mode === 'none') return a;
     if (yi.mode === 'ann') return `${a}, scaled to 12 mo`;
-    return `${a} + ${monthSpan(yi.cutoff + 1, 12)} est.`;
+    return `${a} + ${restOf(yi)} est.`;
   }
   const inflOf = st => (st && st.infl !== null && st.infl !== undefined && st.infl !== '' && Number.isFinite(Number(st.infl))) ? Number(st.infl) : (Number.isFinite(settings().infl) ? settings().infl : 0);
   const lines = side => (accountOrder[side] || []).slice();
@@ -3093,7 +3101,7 @@
   function buildLive() {
     liveByYear = { income: {}, expense: {} }; lineLabels = { income: {}, expense: {} }; lastLiveDate = ''; liveMon = { income: {}, expense: {} };
     const liveMonths = {};
-    const realYear = new Date().getFullYear(); const cut = curCutoff();
+    const realYear = new Date().getFullYear(); const cut = curCutoff(), cutDay = curCutDay();
     SIDES.forEach(side => {
       const match = liveKeyMatcher(side);
       const pool = side === 'income' ? actualIncome.filter(d => !isBuildingFund(d) && !isTransfer(d)) : actualExpense.filter(d => !isTransfer(d));
@@ -3101,7 +3109,7 @@
         const ds = String(d.date || '2026-01-01');
         const y = parseInt(ds.slice(0, 4), 10), m = parseInt(ds.slice(5, 7), 10);
         if (!y) return;
-        if (y === realYear && cut && m > cut) return;                 // after the cutoff: not counted (the rest of the year is estimated)
+        if (y === realYear && cut && (m > cut || (cutDay && m === cut && parseInt(ds.slice(8, 10), 10) > cutDay))) return;   // after the cutoff: not counted (the rest of the year is estimated)
         (liveMonths[y] || (liveMonths[y] = new Set())).add(m);
         const k = match(side === 'income' ? (d.budgetCategory || d.type) : (d.budgetCategory || d.category));
         if (!k) return;
@@ -3163,8 +3171,15 @@
   }
   // Default cutoff = the last finished month of the real year; the Treasurer can move it (the select).
   function curCutoff() {
+    if ($('wz-cutoff').value === 'today') return new Date().getMonth() + 1;
     const v = parseInt($('wz-cutoff').value, 10);
     return v >= 1 && v <= 12 ? v : Math.max(1, new Date().getMonth());
+  }
+  // "Today": the day of the month counted through (0 when the cutoff is a whole month, or today is the month's last day).
+  function curCutDay() {
+    if ($('wz-cutoff').value !== 'today') return 0;
+    const d = new Date(); const day = d.getDate();
+    return day >= lastDay(d.getFullYear(), d.getMonth() + 1) ? 0 : day;
   }
   // Budget of a line for one month (1-12) from budgets/<prevYear>, same split as expenseBudgetForMonth / incomeBudgetForMonth.
   function prevBudgetMonth(side, key, m) {
@@ -3175,6 +3190,8 @@
     return ms.includes(m - 1) ? ann / ms.length : 0;
   }
   const prevBudgetThrough = (side, key, cut) => { let t = 0; for (let m = 1; m <= cut; m++) t += prevBudgetMonth(side, key, m); return t; };
+  // Budget of the counted period of the in-progress year (the cutoff month only for its counted days when cut "today").
+  const prevBudgetCut = (side, key, yi) => yi.cutDay ? prevBudgetThrough(side, key, yi.cutoff - 1) + prevBudgetMonth(side, key, yi.cutoff) * yi.cutDay / lastDay(yi.y, yi.cutoff) : prevBudgetThrough(side, key, yi.cutoff);
   // Rest-of-year estimate for the in-progress year, per line:
   //  1. the same months of the year before, as recorded (live if that year is live, else historicalMonthly) - keeps
   //     December's own size (Christmas offerings, 13th month pay); a line that had nothing in those months gets 0;
@@ -3183,17 +3200,23 @@
   // Never the budget, so a line with no spending this year does not get a made-up amount.
   function restSource(side, key, yi) {
     const py = yi.y - 1; const pInfo = allYears.find(x => x.y === py);
-    const rest = 12 - yi.cutoff;
+    const mf = mfOf(yi), rest = 12 - mf;
+    const curMon = mo => ((liveMon[side][yi.y] || {})[mo] || {})[key] || 0;
     if (pInfo) {
       let src = null;
       if (pInfo.source === 'live' && liveMon[side][py]) src = mo => ((liveMon[side][py] || {})[mo] || {})[key] || 0;
       else if (pInfo.source === 'hist' && histMonDocs && histMonDocs.length) src = mo => (histMon[side][mo] || {})[key] || 0;
       let had = 0; if (src) for (let mo = 1; mo <= 12; mo++) had += Math.abs(src(mo));
-      if (had >= 0.005) { let t = 0; for (let mo = yi.cutoff + 1; mo <= 12; mo++) t += src(mo); return { amt: t, how: 'month' }; }
+      if (had >= 0.005) {
+        let t = 0; for (let mo = yi.cutoff + 1; mo <= 12; mo++) t += src(mo);
+        // cut "today": the rest of the cutoff month = what last year's same month had beyond what is already recorded
+        if (yi.cutDay) { const a = src(yi.cutoff), b = curMon(yi.cutoff); t += a >= 0 ? Math.max(0, a - b) : Math.min(0, a - b); }
+        return { amt: t, how: 'month' };
+      }
       const ann = actualOf(side, key, pInfo);
       if (Math.abs(ann) >= 0.005) return { amt: ann * rest / 12, how: 'annual' };
     }
-    return { amt: actualOf(side, key, yi) * rest / yi.cutoff, how: 'pace' };
+    return { amt: mf > 0 ? actualOf(side, key, yi) * rest / mf : 0, how: 'pace' };
   }
   const restEstimate = (side, key, yi) => restSource(side, key, yi).amt;
 
@@ -3210,19 +3233,20 @@
       let source = null;
       if (lm && lm >= hm) source = 'live'; else if (h) source = 'hist'; else if (lm) source = 'live';
       if (!source) return;
-      let factor = 1, months = source === 'live' ? lm : hm, partial = months < 12, cutoff = 12, mode = '';
+      let factor = 1, months = source === 'live' ? lm : hm, partial = months < 12, cutoff = 12, cutDay = 0, mode = '';
       if (source === 'live' && y === realYear) {
-        cutoff = curCutoff(); mode = settings().curMode;
-        partial = cutoff < 12; months = cutoff;
-        if (partial && mode === 'ann') factor = 12 / cutoff;
+        cutoff = curCutoff(); cutDay = curCutDay(); mode = settings().curMode;
+        partial = cutoff < 12 || cutDay > 0;
+        months = cutDay ? cutoff - 1 + cutDay / lastDay(y, cutoff) : cutoff;
+        if (partial && mode === 'ann') factor = 12 / months;
       }
-      out.push({ y, source, months, factor, partial, cutoff, mode, isCurrent: y === realYear && source === 'live' });
+      out.push({ y, source, months, factor, partial, cutoff, cutDay, mode, isCurrent: y === realYear && source === 'live' });
     });
     allYears = out;
     years = out.slice(-settings().basis);
     const cur = out.find(x => x.isCurrent && x.partial);
     curInfo = cur || null;
-    if (cur && cur.cutoff < 12) lastLiveDate = `${cur.y}-${String(cur.cutoff).padStart(2, '0')}-${String(lastDay(cur.y, cur.cutoff)).padStart(2, '0')}`;
+    if (cur && cur.partial) lastLiveDate = cutIso(cur);
     $('wz-cur-wrap').style.display = out.some(x => x.isCurrent) ? '' : 'none';
     $('wz-cur-year').textContent = String(realYear);
   }
@@ -3309,7 +3333,7 @@
       c.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += c.avg; tot.cur += c.cur; tot.prop += p;
       const label = key.includes(' - ') ? key.slice(m.length + 3) : key;
       const useInfl = INFL_METHODS.has(st.method);
-      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? peso(v) : '<span class="wz-muted">–</span>'}</td>`).join('')}
+      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? (v < 0 ? sgn(v, peso(v)) : peso(v)) : '<span class="wz-muted">–</span>'}</td>`).join('')}
         <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
         <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
         <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
@@ -3446,8 +3470,13 @@
   }
   function monthlyFilled(side, yi) {
     const raw = monthlyRaw(side, yi), est = Array(12).fill(false);
-    if (raw.every(v => v !== null) || !(yi.isCurrent && yi.partial) || yi.mode === 'none') return { vals: raw, est };
+    if (!(yi.isCurrent && yi.partial) || yi.mode === 'none') return { vals: raw, est };
     const py = allYears.find(x => x.y === yi.y - 1); const praw = py ? monthlyRaw(side, py) : null;
+    if (yi.cutDay && raw[yi.cutoff - 1] !== null) {   // cut "today": the cutoff month = the larger of recorded so far and last year's same month
+      const i = yi.cutoff - 1, so = raw[i];
+      raw[i] = praw && praw[i] !== null ? Math.max(so, praw[i]) : so * lastDay(yi.y, yi.cutoff) / yi.cutDay; est[i] = true;
+    }
+    if (raw.every(v => v !== null)) return { vals: raw, est };
     const known = raw.filter(v => v !== null); const mean = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
     return { vals: raw.map((v, i) => { if (v !== null) return v; est[i] = true; return praw && praw[i] !== null ? praw[i] : mean; }), est };
   }
@@ -3462,12 +3491,31 @@
     const l = usable[usable.length - 1];
     return { shares: sh(l), used: [l.y], flat: false, est: l.est };
   }
+  // Beginning balance of the budget year, forecast (owner request): the year before is not finished yet, so
+  //   cash on hand today (Available Operating Cash, entries dated up to today)
+  //   - General Fund entries already recorded between the cutoff and today (counted in today's cash AND in the estimate)
+  //   + the rest of that year as the wizard estimates it per line (income - spending, regular budget lines).
+  // When the year before is already complete (or the budget is for a later year), today's cash is used as it is.
+  function forecastOpening() {
+    if (typeof liveAvailableOperatingCash !== 'number' || !Number.isFinite(liveAvailableOperatingCash)) return null;
+    const cash = liveAvailableOperatingCash;
+    const cur = allYears.find(x => x.isCurrent && x.partial);
+    if (!cur || year !== cur.y + 1 || cur.mode === 'none') return { amt: cash, cash, post: 0, restIn: 0, restOut: 0, cur: null };
+    const todayIso = new Date().toISOString().slice(0, 10), cut = cutIso(cur);
+    const inWin = d => { const ds = String(d.date || '').slice(0, 10); return ds > cut && ds <= todayIso; };
+    const postIn = actualIncome.filter(d => !isBuildingFund(d) && !isTransfer(d) && inWin(d)).reduce((t, d) => t + (parseFloat(d.amount) || 0), 0);
+    const postOut = actualExpense.filter(d => !isTransfer(d) && inWin(d)).reduce((t, d) => t + (parseFloat(d.amount) || 0), 0);
+    const restSide = side => lines(side).reduce((t, k) => t + (amtFor(side, k, cur) - actualOf(side, k, cur)), 0);
+    const restIn = restSide('income'), restOut = restSide('expense');
+    return { amt: cash - (postIn - postOut) + restIn - restOut, cash, post: postIn - postOut, restIn, restOut, cur };
+  }
   function cashForecast() {
     const { res } = buildProposal();
     const sum = o => Object.values(o).reduce((s, v) => s + (Number(v) || 0), 0);
     const ti = sum(res.income), te = sum(res.expense);
     const pi = monthProfile('income'), pe = monthProfile('expense');
-    const autoOpen = typeof liveAvailableOperatingCash === 'number' && Number.isFinite(liveAvailableOperatingCash) ? liveAvailableOperatingCash : null;
+    const op = forecastOpening();
+    const autoOpen = op ? op.amt : null;
     const opening = fcState.opening !== null ? (Number(fcState.opening) || 0) : (autoOpen === null ? 0 : autoOpen);
     const avgExp = te / 12, safe = avgExp;                         // safe level = 1 month of expenses (below it = Critical on the cash-level scale)
     let cash = opening, base = opening;
@@ -3517,7 +3565,7 @@
     const short = rows.filter((r, i) => baseCash[i] < safe && avgExp > 0).map(r => r.i);
     const low = rows.reduce((m, r) => (r.cash < m.cash ? r : m), rows[0]);
     const planLow = planRows.reduce((m, r) => (r.cash < m.cash ? r : m), planRows[0]);
-    return { rows, planRows, usedWhatIf: useFund !== place, ti, te, opening, target, targetIsOpening: fcState.target === null, endNoFund, endWithPlan: endNoFund + planned, autoOpen, avgExp, safe, pi, pe, place, reasons, plan, gap, timingExtra: Math.max(0, planned - gap), cushion, cushionPlace, out, short, firstShort: short.length ? short[0] : -1, low, planLow, suggested: planned, baseCash };
+    return { rows, planRows, usedWhatIf: useFund !== place, ti, te, opening, op, target, targetIsOpening: fcState.target === null, endNoFund, endWithPlan: endNoFund + planned, autoOpen, avgExp, safe, pi, pe, place, reasons, plan, gap, timingExtra: Math.max(0, planned - gap), cushion, cushionPlace, out, short, firstShort: short.length ? short[0] : -1, low, planLow, suggested: planned, baseCash };
   }
   function forecastHtml(fc, editable) {
     const cls = editable ? 'wiz-table wz-t' : '';
@@ -3527,22 +3575,36 @@
     h += `<div class="${editable ? 'wz-scroll' : ''}"><table class="${cls}"><thead><tr><th>Month</th><th class="n">Probable income<br><span class="wz-muted">(% of year)</span></th><th class="n">Probable spending</th>${editable || fc.rows.some(r => r.fund) ? '<th class="n">Planned fundraising<br><span class="wz-muted">(what-if)</span></th>' : ''}<th class="n">Net</th><th class="n">Cash at month-end</th><th>Cash level</th></tr></thead><tbody>`;
     fc.rows.forEach(r => {
       const bad = r.lvl && (r.lvl.color === 'red' || r.lvl.color === 'black');
-      h += `<tr${bad ? ' class="flag"' : ''}><td>${MONTHS_LONG[r.i]}</td><td class="n">${peso(r.inc)}${r.incEst ? '*' : ''} <span class="wz-muted">(${(r.incShare * 100).toFixed(1)}%)</span></td><td class="n">${peso(r.exp)}${r.expEst ? '*' : ''}</td>${editable ? `<td class="n"><input type="number" class="wiz-input wz-amt" data-fc="fund" data-m="${r.i}" min="0" value="${r.fund || ''}" placeholder="0"></td>` : (fc.rows.some(x => x.fund) ? `<td class="n">${r.fund ? peso(r.fund) : '–'}</td>` : '')}<td class="n ${r.net < 0 ? 'bad wz-down' : ''}">${cashPeso(r.net)}</td><td class="n"><strong>${cashPeso(r.cash)}</strong></td><td>${r.lvl ? trendLevelBadge(r.lvl) : '–'}</td></tr>`;
+      h += `<tr${bad ? ' class="flag"' : ''}><td>${MONTHS_LONG[r.i]}</td><td class="n">${sgn(1, peso(r.inc))}${r.incEst ? '*' : ''} <span class="wz-muted">(${(r.incShare * 100).toFixed(1)}%)</span></td><td class="n">${sgn(-1, peso(r.exp))}${r.expEst ? '*' : ''}</td>${editable ? `<td class="n"><input type="number" class="wiz-input wz-amt" data-fc="fund" data-m="${r.i}" min="0" value="${r.fund || ''}" placeholder="0"></td>` : (fc.rows.some(x => x.fund) ? `<td class="n">${r.fund ? peso(r.fund) : '–'}</td>` : '')}<td class="n">${sgn(r.net, cashPeso(r.net))}</td><td class="n"><strong>${sgn(r.cash, cashPeso(r.cash))}</strong></td><td>${r.lvl ? trendLevelBadge(r.lvl) : '–'}</td></tr>`;
     });
-    h += `<tr class="tot wz-total"><td>${year} total</td><td class="n">${peso(fc.ti)}</td><td class="n">${peso(fc.te)}</td>${editable || fc.rows.some(r => r.fund) ? `<td class="n">${peso(fc.rows.reduce((t, r) => t + r.fund, 0))}</td>` : ''}<td class="n">${cashPeso(fc.rows.reduce((t, r) => t + r.net, 0))}</td><td class="n">${cashPeso(fc.rows[11].cash)}</td><td></td></tr></tbody></table></div>`;
+    h += `<tr class="tot wz-total"><td>${year} total</td><td class="n">${sgn(1, peso(fc.ti))}</td><td class="n">${sgn(-1, peso(fc.te))}</td>${editable || fc.rows.some(r => r.fund) ? `<td class="n">${peso(fc.rows.reduce((t, r) => t + r.fund, 0))}</td>` : ''}<td class="n">${sgn(fc.rows.reduce((t, r) => t + r.net, 0), cashPeso(fc.rows.reduce((t, r) => t + r.net, 0)))}</td><td class="n">${sgn(fc.rows[11].cash, cashPeso(fc.rows[11].cash))}</td><td></td></tr></tbody></table></div>`;
     if (fc.rows.some(r => r.incEst || r.expEst)) h += `<p class="${editable ? 'wz-muted' : 'note'}">* estimated from the same month of the year before (that month is not recorded yet).</p>`;
     // Advice (same plan as the printed proposal: the budget's gap first, then timing, then an optional cushion)
     let adv = '';
     if (fc.avgExp <= 0) adv = 'Walang proposed expense pa, kaya hindi pa makalkula ang cash level.';
     else {
-      adv = `Beginning balance ${cashPeso(fc.opening)} + regular giving ${peso(fc.ti)} - gastos ${peso(fc.te)} = <strong>${cashPeso(fc.endNoFund)}</strong> sa Dec 31 kung walang fundraiser. Target ending balance: <strong>${cashPeso(fc.target)}</strong>${fc.targetIsOpening ? ' (kapareho ng beginning)' : ''}. `;
+      adv = `Beginning balance ${cashPeso(fc.opening)} + regular giving ${peso(fc.ti)} - gastos ${peso(fc.te)} = <strong>${sgn(fc.endNoFund, cashPeso(fc.endNoFund))}</strong> sa Dec 31 kung walang fundraiser. Target ending balance: <strong>${sgn(fc.target, cashPeso(fc.target))}</strong>${fc.targetIsOpening ? ' (kapareho ng beginning)' : ''}. `;
       adv += fc.gap ? `Kaya ang <strong>fundraising target</strong> na ilalagay sa budget: <strong>${peso(fc.gap)}</strong>. ` : 'Walang fundraising target na kailangan. ';
       if (fc.out.length) adv += `Kung walang fundraiser, mauubos ang cash sa: <strong>${esc(fc.out.map(i => MONTHS_LONG[i]).join(', '))}</strong>. `;
       adv += fc.plan.length ? `<br>Mungkahing fundraiser: ${fc.plan.map(r => `<strong>${MONTHS_LONG[r.at]}</strong> - ${peso(r.need)}${r.at !== r.short ? ` (bago ang ${MONTHS_LONG[r.short]})` : ''}`).join('; ')}. Kabuuan: <strong>${peso(fc.suggested)}</strong>${fc.timingExtra ? ` (${peso(fc.timingExtra)} higit sa target dahil maagang nauubos ang cash - babalik ito bago matapos ang taon)` : ''}.` : '<br>Hindi mauubos ang cash sa alinmang buwan.';
       if (fc.cushion > 0) adv += `<br><span class="wz-muted">Optional cushion: para may 1 buwang gastos (${peso(fc.safe)}) sa katapusan ng bawat buwan, dagdag na ${peso(fc.cushion)}.</span>`;
     }
-    h += `<div class="${editable ? 'wz-note' + (fc.gap || fc.out.length ? ' warn' : '') : 'draft'}"><strong>Saan ilalagay ang fundraising</strong><br>${adv}${fc.autoOpen !== null && fcState.opening === null ? `<br><span class="${editable ? 'wz-muted' : 'note'}">Opening cash na ginamit: ${cashPeso(fc.opening)} (ang kasalukuyang Available Operating Cash - ito ang cash sa simula ng forecast).</span>` : `<br><span class="${editable ? 'wz-muted' : 'note'}">Opening cash na ginamit: ${cashPeso(fc.opening)}.</span>`}</div>`;
+    h += `<div class="${editable ? 'wz-note' + (fc.gap || fc.out.length ? ' warn' : '') : 'draft'}"><strong>Saan ilalagay ang fundraising</strong><br>${adv}<br><span class="${editable ? 'wz-muted' : 'note'}">${openingHowTl(fc)}</span></div>`;
     return h;
+  }
+  // How the beginning balance was made, in words (Tagalog for the tab; English for the printout).
+  function openingHowTl(fc) {
+    const o = fc.op;
+    if (fcState.opening !== null) return `Beginning balance: ${sgn(fc.opening, cashPeso(fc.opening))} (inilagay mo).`;
+    if (!o) return `Beginning balance: ${cashPeso(fc.opening)} (walang Available Operating Cash na nabasa - ilagay ito nang mano-mano).`;
+    if (!o.cur) return `Beginning balance: ${sgn(o.amt, cashPeso(o.amt))} = cash ngayon (Available Operating Cash).`;
+    return `Beginning balance (forecast): cash ngayon ${sgn(o.cash, cashPeso(o.cash))}${Math.abs(o.post) >= 0.5 ? ` - naka-record na pagkatapos ng ${cutDateOf(o.cur)} ${sgn(o.post, cashPeso(o.post))}` : ''} + tantiyang papasok sa ${restOf(o.cur)} ${sgn(1, peso(o.restIn))} - tantiyang lalabas ${sgn(-1, peso(o.restOut))} = <strong>${sgn(o.amt, cashPeso(o.amt))}</strong> sa Jan 1, ${year}.`;
+  }
+  function openingHowEn(fc) {
+    const o = fc.op;
+    if (fcState.opening !== null || !o) return 'set by the Treasurer';
+    if (!o.cur) return 'cash on hand now';
+    return `forecast: cash on hand today ${cashPeso(o.cash)}${Math.abs(o.post) >= 0.5 ? `, less ${cashPeso(o.post)} already recorded after ${cutDateOf(o.cur)}` : ''}, plus about ${peso(o.restIn)} expected in and ${peso(o.restOut)} expected out for ${restOf(o.cur)} ${o.cur.y}`;
   }
   async function renderCash() {
     const pane = $('wz-pane-cash');
@@ -3759,12 +3821,12 @@
   // What the in-progress year's figure is made of, and where the estimate comes from.
   function curNote() {
     const c = curInfo; if (!c) return '';
-    const rest = monthSpan(c.cutoff + 1, 12);
-    if (c.mode === 'none') return `<br><strong>${c.y}:</strong> only ${monthSpan(1, c.cutoff)} actual is counted (entries after ${MONTHS_LONG[c.cutoff - 1]} ${lastDay(c.y, c.cutoff)} are left out); ${rest} is not included, so ${c.y} reads low.`;
-    if (c.mode === 'ann') return `<br><strong>${c.y}:</strong> ${monthSpan(1, c.cutoff)} actual scaled up evenly to 12 months (does not know that ${rest} is usually different).`;
+    const rest = restOf(c), cd = `${cutDateOf(c)}`;
+    if (c.mode === 'none') return `<br><strong>${c.y}:</strong> only ${spanOf(c)} actual is counted (entries after ${cd} are left out); ${rest} is not included, so ${c.y} reads low.`;
+    if (c.mode === 'ann') return `<br><strong>${c.y}:</strong> ${spanOf(c)} actual scaled up evenly to 12 months (does not know that ${rest} is usually different).`;
     const py = c.y - 1, pInfo = allYears.find(x => x.y === py);
     const haveMon = pInfo && ((pInfo.source === 'live' && liveMon.income[py]) || (pInfo.source === 'hist' && histMonDocs && histMonDocs.length));
-    return `<br><strong>${c.y}:</strong> ${monthSpan(1, c.cutoff)} actual (entries after ${MONTHS_LONG[c.cutoff - 1]} ${lastDay(c.y, c.cutoff)} are left out) + ${rest} estimated per line from ${haveMon ? `${rest} ${py} (${pInfo.source === 'live' ? 'GraceBooks' : 'historical monthly records'})` : `${py}'s yearly amount (no monthly ${py} records found)`}; a line with no ${py} record follows its own ${c.y} pace.`;
+    return `<br><strong>${c.y}:</strong> ${spanOf(c)} actual (entries dated after ${cd} are left out) + ${rest} estimated per line from ${haveMon ? `the same months of ${py} (${pInfo.source === 'live' ? 'GraceBooks' : 'historical monthly records'})${c.cutDay ? `; for the rest of ${MONTHS_LONG[c.cutoff - 1]}, what ${MONTHS[c.cutoff - 1]} ${py} had beyond what is already recorded` : ''}` : `${py}'s yearly amount (no monthly ${py} records found)`}; a line with no ${py} record follows its own ${c.y} pace.`;
   }
 
   function renderActive() {
@@ -3802,8 +3864,9 @@
     const [h, pb, map, draft, miscOk, descDoc, monDocs] = await Promise.all([histP, getDoc('budgets', String(prevYear)), getDoc('settings', 'budgetWizardHistoryMap'), getDoc('settings', 'budgetWizard-' + year), miscP, getDoc('settings', 'budgetLineDescriptions'), monP]);
     histMonDocs = monDocs;
     prevSched = { income: (pb && pb.incomeSchedule) || {}, expense: (pb && pb.expenseSchedule) || {} };
-    $('wz-cutoff').innerHTML = MONTHS_LONG.map((n, i) => `<option value="${i + 1}">${n} ${lastDay(realY, i + 1)}</option>`).join('');
-    $('wz-cutoff').value = String(Math.max(1, new Date().getMonth()));
+    const today = new Date();
+    $('wz-cutoff').innerHTML = `<option value="today">Today (${MONTHS[today.getMonth()]} ${today.getDate()})</option>` + MONTHS_LONG.map((n, i) => `<option value="${i + 1}">${n} ${lastDay(realY, i + 1)}</option>`).join('');
+    $('wz-cutoff').value = 'today';   // owner request: as of today (entries dated later, e.g. a Dec 31 keyed in early, are left out and estimated)
     $('wz-curmode').value = 'est';
     descState = { income: {}, expense: {} };
     ((descDoc && descDoc.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.key) descState[i.side][i.key] = String(i.description || ''); });
@@ -3819,7 +3882,7 @@
       if (['est', 'ann', 'none'].includes(draft.curMode)) $('wz-curmode').value = draft.curMode;
       else if (draft.annualize === false) $('wz-curmode').value = 'none';
       // A saved cutoff is kept only while that year is still the one in progress (next year it means nothing).
-      if (Number(draft.curYear) === realY && draft.curCutoff >= 1 && draft.curCutoff <= 12) $('wz-cutoff').value = String(draft.curCutoff);
+      if (Number(draft.curYear) === realY && (draft.curCutoff === 'today' || (draft.curCutoff >= 1 && draft.curCutoff <= 12))) $('wz-cutoff').value = String(draft.curCutoff);
       (draft.lines || []).forEach(l => { if (l && SIDES.includes(l.side) && l.key) lineState[l.side][l.key] = { method: METHODS.some(m => m.id === l.method) ? l.method : 'avg_inf', infl: l.infl ?? null, amount: l.amount ?? null, note: l.note || '', confirm: !!l.confirm }; });
       (draft.manual || []).forEach(m => { if (m && m.id && SIDES.includes(m.side) && m.name) manualLines.push({ id: String(m.id), side: m.side, main: String(m.main || ''), name: String(m.name), amount: Math.round(Number(m.amount) || 0), note: String(m.note || ''), desc: String(m.desc || ''), confirm: !!m.confirm }); });
       if (draft.cash && typeof draft.cash === 'object') {
@@ -3958,7 +4021,7 @@
     const budget = Number((prevBudget[side] || {})[key]) || 0;
     if (!yi) return { budget, actual: null, budgetCmp: budget, full: null };
     const part = yi.isCurrent && yi.partial;
-    return { budget, actual: actualOf(side, key, yi), budgetCmp: part ? prevBudgetThrough(side, key, yi.cutoff) : budget, full: part && yi.mode !== 'none' ? amtFor(side, key, yi) : null };
+    return { budget, actual: actualOf(side, key, yi), budgetCmp: part ? prevBudgetCut(side, key, yi) : budget, full: part && yi.mode !== 'none' ? amtFor(side, key, yi) : null };
   }
 
   // ── proposal document for the Finance Committee (print / Report Archive) ──
@@ -3992,14 +4055,14 @@
     const R = fc.planRows, anyFund = R.some(r => r.fund);
     const fundSum = R.reduce((t, r) => t + r.fund, 0);
     const maxC = Math.max(1, ...R.map(r => Math.abs(r.cash)));
-    let h = `<div class="howto"><b>How to read this page.</b> Church money does not come in evenly - some months are bigger (Christmas, anniversaries) and some are lean. Using how money came in and went out month by month ${fcState.mode === 'avg' ? 'in the past years' : `in ${fc.pi.used.join(', ') || 'the last recorded year'}`}, this shows <b>how much money we will probably have left at the end of each month</b> of ${year}${anyFund ? ', with the fundraisers below' : ''}, starting from about <b>${cashPeso(fc.opening)}</b> on hand on January 1 (the beginning balance).
+    let h = `<div class="howto"><b>How to read this page.</b> Church money does not come in evenly - some months are bigger (Christmas, anniversaries) and some are lean. Using how money came in and went out month by month ${fcState.mode === 'avg' ? 'in the past years' : `in ${fc.pi.used.join(', ') || 'the last recorded year'}`}, this shows <b>how much money we will probably have left at the end of each month</b> of ${year}${anyFund ? ', with the fundraisers below' : ''}, starting from about <b>${sgn(fc.opening, cashPeso(fc.opening))}</b> on January 1 (the beginning balance - ${esc(openingHowEn(fc))}).
       <div class="stand-key">${['green', 'yellow', 'red', 'black'].map(c => `<span class="pill ${STAND[c][1]}">${STAND[c][0]}</span> ${{ green: 'enough for 3 months or more of spending', yellow: 'enough for 1 to 3 months', red: 'less than 1 month - be careful', black: 'less than half a month' }[c]}`).join('<br>')}</div></div>`;
     h += `<table class="plain"><thead><tr><th>Month</th><th class="n">Money in</th><th class="n">Money out</th>${anyFund ? '<th class="n">Fundraiser</th>' : ''}<th>Money left at month-end</th><th>How we stand</th></tr></thead><tbody>`;
     R.forEach(r => {
       const st = STAND[(r.lvl || {}).color] || ['–', '', '#999'];
-      h += `<tr><td><b>${MONTHS_LONG[r.i]}</b></td><td class="n">${peso(r.inc)}</td><td class="n">${peso(r.exp)}</td>${anyFund ? `<td class="n">${r.fund ? '<b>' + peso(r.fund) + '</b>' : ''}</td>` : ''}<td><span class="mbar"><span style="width:${Math.max(1, Math.abs(r.cash) / maxC * 100).toFixed(1)}%;background:${st[2]}"></span></span> <b>${cashPeso(r.cash)}</b></td><td><span class="pill ${st[1]}">${st[0]}</span></td></tr>`;
+      h += `<tr><td><b>${MONTHS_LONG[r.i]}</b></td><td class="n">${sgn(1, peso(r.inc))}</td><td class="n">${sgn(-1, peso(r.exp))}</td>${anyFund ? `<td class="n">${r.fund ? '<b>' + sgn(1, peso(r.fund)) + '</b>' : ''}</td>` : ''}<td><span class="mbar"><span style="width:${Math.max(1, Math.abs(r.cash) / maxC * 100).toFixed(1)}%;background:${st[2]}"></span></span> <b>${sgn(r.cash, cashPeso(r.cash))}</b></td><td><span class="pill ${st[1]}">${st[0]}</span></td></tr>`;
     });
-    h += `<tr class="tot"><td>${year}</td><td class="n">${peso(fc.ti)}</td><td class="n">${peso(fc.te)}</td>${anyFund ? `<td class="n">${peso(fundSum)}</td>` : ''}<td><b>${cashPeso(R[11].cash)}</b> at year-end</td><td></td></tr></tbody></table>`;
+    h += `<tr class="tot"><td>${year}</td><td class="n">${peso(fc.ti)}</td><td class="n">${peso(fc.te)}</td>${anyFund ? `<td class="n">${peso(fundSum)}</td>` : ''}<td><b>${sgn(R[11].cash, cashPeso(R[11].cash))}</b> at year-end</td><td></td></tr></tbody></table>`;
     let adv = '';
     if (fc.usedWhatIf) {
       adv = `<p>The table uses the fundraisers the Treasurer planned (<b>${peso(fundSum)}</b> in all).${fc.gap && fundSum < fc.gap ? ` That is <b class="bad">${peso(fc.gap - fundSum)} less</b> than the ${peso(fc.gap)} the budget needs.` : ''} The leanest month is <b>${MONTHS_LONG[fc.planLow.i]}</b> (about ${cashPeso(fc.planLow.cash)} left).</p>`;
@@ -4023,10 +4086,10 @@
     const realYear = new Date().getFullYear();
     const prevInfo = allYears.find(x => x.y === prevYear);
     const part = !!(prevInfo && prevInfo.isCurrent && prevInfo.partial);
-    const span = part ? monthSpan(1, prevInfo.cutoff) : '';
-    const restSpan = part ? monthSpan(prevInfo.cutoff + 1, 12) : '';
+    const span = part ? spanOf(prevInfo) : '';
+    const restSpan = part ? restOf(prevInfo) : '';
     const hasFull = part && prevInfo.mode !== 'none';
-    const cutDate = part ? `${MONTHS_LONG[prevInfo.cutoff - 1]} ${lastDay(prevYear, prevInfo.cutoff)}, ${prevYear}` : '';
+    const cutDate = part ? `${cutDateOf(prevInfo)}, ${prevYear}` : '';
     const soFar = part ? ` ${span}` : '';
     const fullLab = `${prevYear} expected`;
     const fullHow = !hasFull ? '' : (prevInfo.mode === 'ann' ? `${span} actual scaled up evenly to a full year` : `${span} actual + ${restSpan} estimate`);
@@ -4131,7 +4194,7 @@
     pts.push(`We plan to spend <b>${peso(te)}</b>${T.expense.budget ? ` - ${moreLess(te, T.expense.budget)} (${peso(T.expense.budget)})` : ''}.`);
     pts.push(`We start ${year} with about <b>${cashPeso(fcs.opening)}</b> and aim to end it with <b>${cashPeso(fcs.target)}</b>${fcs.targetIsOpening ? ' - the same amount, so the year does not use up what we have' : ''}.`);
     pts.push(gap > 0
-      ? `Regular giving alone would leave us with ${cashPeso(fcs.endNoFund)} on December 31, so the budget includes <b>${peso(gap)} to raise through fundraisers</b> (page ${P.budget}).`
+      ? `Regular giving alone would leave us with ${sgn(fcs.endNoFund, cashPeso(fcs.endNoFund))} on December 31, so the budget includes <b>${peso(gap)} to raise through fundraisers</b> (page ${P.budget}).`
       : `Regular giving alone leaves us with about <b class="good">${cashPeso(fcs.endNoFund)}</b> on December 31 - no fundraising is needed to reach the target.`);
     if (prevInfo && T.income.cmp) pts.push(`How ${prevYear} went${part ? ` (${span})` : ''}: for every ₱100 we planned to receive, ₱${(T.income.actual / T.income.cmp * 100).toFixed(0)} came in; for every ₱100 we planned to spend, we spent ₱${T.expense.cmp ? (T.expense.actual / T.expense.cmp * 100).toFixed(0) : '–'} (page ${P.budget}).`);
     if (fcs.avgExp > 0) pts.push(fcs.reasons.length
@@ -4139,7 +4202,7 @@
       : `Month by month, money does not run out at any point of ${year} (page ${P.month}).`);
     if (conf.length || incl.length) pts.push(`For the Committee to decide: ${conf.length ? `<b>${conf.length}</b> amount${conf.length === 1 ? '' : 's'} waiting for the District / Annual Conference` : ''}${conf.length && incl.length ? ', and ' : ''}${incl.length ? `<b>${incl.length}</b> item${incl.length === 1 ? '' : 's'} from outside the budget proposed to be added` : ''} (page ${P.decide}).`);
     h += `<div class="page first"><h2>${year} budget at a glance</h2><div class="sub">Draft budget for January - December ${year}</div>
-      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (recorded up to ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from ${restSpan} ${prevYear - 1}`) : ''}.` : ''}</div>
+      <div class="draft"><b>DRAFT for review by the Finance Committee - not yet the approved budget.</b> Amounts may still change after this review and after the District / Annual Conference confirm their figures.${part ? ` <b>${prevYear} figures:</b> actual ${span} (recorded up to ${esc(cutDate)})${hasFull ? (prevInfo.mode === 'ann' ? ', scaled up evenly to a full year' : ` + ${restSpan} estimated from the same days of ${prevYear - 1}`) : ''}.` : ''}</div>
       <div class="cards"><div class="card">Money coming in<span class="big">${peso(ti + gap)}</span><span class="small">${gap ? `${peso(ti)} regular giving + ${peso(gap)} fundraising` : esc(moreLess(ti, T.income.budget))}</span></div>
       <div class="card">Money going out<span class="big">${peso(te)}</span><span class="small">${esc(moreLess(te, T.expense.budget))}</span></div>
       <div class="card" style="border-top-color:${gap ? '#e67e22' : '#1e8449'}">${gap ? 'Fundraising needed' : 'Ending balance (Dec 31)'}<span class="big ${gap ? '' : 'good'}">${gap ? peso(gap) : cashPeso(fcs.endNoFund)}</span><span class="small">${gap ? `to end ${year} with ${cashPeso(fcs.target)}` : `target ${cashPeso(fcs.target)}`}</span></div></div>
@@ -4157,25 +4220,25 @@
     const bRow = (g, isInc) => `<tr><td>${esc(g.m)}</td><td class="n">${g.budget ? peso(g.budget) : '–'}</td><td class="n">${prevInfo ? peso(prevVal(g)) : '–'}</td><td>${prevInfo ? status(g, isInc) : ''}</td><td class="n"><b>${peso(g.prop)}</b></td></tr>`;
     h += `<div class="page"><h2>${P.budget}. The ${year} budget</h2><div class="sub">The whole budget in one table: what we planned for ${prevYear}, what ${hasFull ? `we expect for the whole of ${prevYear}` : `really happened${soFar}`}, and what we propose for ${year}. Each line is on page ${P.lines}.</div>
       <table class="plain final"><thead><tr><th></th><th class="n">${prevYear} budget</th><th class="n">${esc(prevCol)}</th><th>How ${prevYear} went</th><th class="n">${year} proposed</th></tr></thead><tbody>
-      <tr class="tot"><td>Beginning balance (January 1, ${year})${fcs.autoOpen !== null && fcState.opening === null ? ' <span class="note">(cash on hand now)</span>' : ''}</td><td></td><td></td><td></td><td class="n">${cashPeso(fcs.opening)}</td></tr>
+      <tr class="tot"><td>Beginning balance (January 1, ${year}) <span class="note">(${esc(openingHowEn(fcs))})</span></td><td></td><td></td><td></td><td class="n">${sgn(fcs.opening, cashPeso(fcs.opening))}</td></tr>
       <tr class="grp-row"><td colspan="5">MONEY COMING IN</td></tr>
       ${G.income.map(g => bRow(g, true)).join('')}
       ${gap ? `<tr class="fund-row"><td><b>Fundraising needed</b> <span class="note">(to end the year with ${cashPeso(fcs.target)} - see page ${P.month} for when)</span></td><td class="n">–</td><td class="n">–</td><td></td><td class="n"><b>${peso(gap)}</b></td></tr>` : ''}
-      <tr class="tot"><td>Total money coming in</td><td class="n">${peso(T.income.budget)}</td><td class="n">${prevInfo ? peso(prevVal(T.income)) : '–'}</td><td></td><td class="n">${peso(ti + gap)}</td></tr>
+      <tr class="tot"><td>Total money coming in</td><td class="n">${sgn(1, peso(T.income.budget))}</td><td class="n">${prevInfo ? sgn(1, peso(prevVal(T.income))) : '–'}</td><td></td><td class="n">${sgn(1, peso(ti + gap))}</td></tr>
       <tr class="grp-row"><td colspan="5">MONEY GOING OUT</td></tr>
       ${G.expense.map(g => bRow(g, false)).join('')}
-      <tr class="tot"><td>Total money going out</td><td class="n">${peso(T.expense.budget)}</td><td class="n">${prevInfo ? peso(prevVal(T.expense)) : '–'}</td><td></td><td class="n">${peso(te)}</td></tr>
-      <tr class="tot"><td>Money in minus money out</td><td class="n">${cashPeso(T.income.budget - T.expense.budget)}</td><td class="n">${prevInfo ? cashPeso(prevVal(T.income) - prevVal(T.expense)) : '–'}</td><td></td><td class="n">${cashPeso(ti + gap - te)}</td></tr>
-      <tr class="tot grand"><td>Ending balance (December 31, ${year})</td><td></td><td></td><td></td><td class="n">${cashPeso(fcs.opening + ti + gap - te)}</td></tr>
+      <tr class="tot"><td>Total money going out</td><td class="n">${sgn(-1, peso(T.expense.budget))}</td><td class="n">${prevInfo ? sgn(-1, peso(prevVal(T.expense))) : '–'}</td><td></td><td class="n">${sgn(-1, peso(te))}</td></tr>
+      <tr class="tot"><td>Money in minus money out</td><td class="n">${sgn(T.income.budget - T.expense.budget, cashPeso(T.income.budget - T.expense.budget))}</td><td class="n">${prevInfo ? sgn(prevVal(T.income) - prevVal(T.expense), cashPeso(prevVal(T.income) - prevVal(T.expense))) : '–'}</td><td></td><td class="n">${sgn(ti + gap - te, cashPeso(ti + gap - te))}</td></tr>
+      <tr class="tot grand"><td>Ending balance (December 31, ${year})</td><td></td><td></td><td></td><td class="n">${sgn(fcs.opening + ti + gap - te, cashPeso(fcs.opening + ti + gap - te))}</td></tr>
       </tbody></table>
       ${part ? `<p class="note">"How ${prevYear} went" compares ${span} actual with the plan for those same months.</p>` : ''}
-      <div class="advice"><b>How the fundraising target is worked out:</b> we start with ${cashPeso(fcs.opening)}, regular giving brings in ${peso(ti)} and we plan to spend ${peso(te)}, so without fundraisers we would end ${year} with <b>${cashPeso(fcs.endNoFund)}</b>. We want to end with <b>${cashPeso(fcs.target)}</b>${fcs.targetIsOpening ? ' (the same as we start with)' : ''}. ${gap ? `The difference, <b>${peso(gap)}</b> (rounded up to the nearest ₱1,000), is what our fundraisers need to raise.` : 'That is already reached, so no fundraising is needed.'}</div></div>`;
+      <div class="advice"><b>How the fundraising target is worked out:</b> we start with ${sgn(fcs.opening, cashPeso(fcs.opening))} (${esc(openingHowEn(fcs))}), regular giving brings in ${peso(ti)} and we plan to spend ${peso(te)}, so without fundraisers we would end ${year} with <b>${sgn(fcs.endNoFund, cashPeso(fcs.endNoFund))}</b>. We want to end with <b>${cashPeso(fcs.target)}</b>${fcs.targetIsOpening ? ' (the same as we start with)' : ''}. ${gap ? `The difference, <b>${peso(gap)}</b> (rounded up to the nearest ₱1,000), is what our fundraisers need to raise.` : 'That is already reached, so no fundraising is needed.'}</div></div>`;
 
     // ── Page 3: out of every ₱100 + the biggest changes (instead of a bar per group, which repeated page 2) ──
     const bigCh = SIDES.flatMap(side => changes(side).slice(0, 4).map(x => ({ ...x, side }))).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
     h += `<div class="page"><h2>${P.share}. Out of every ₱100</h2><div class="sub">Where our money comes from and where it goes in the ${year} plan, and the lines that changed the most.</div>
       ${per100('income')}${per100('expense')}
-      ${bigCh.length ? `<h3>What changed the most from the ${prevYear} budget</h3><table class="plain"><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th>Why</th></tr></thead><tbody>${bigCh.map(x => `<tr><td>${esc(x.k)} <span class="note">(${x.side === 'income' ? 'coming in' : 'going out'})</span></td><td class="n">${x.b ? peso(x.b) : '–'}</td><td class="n"><b>${peso(x.p)}</b> <span class="note">${x.d > 0 ? '+' : '-'}${peso(Math.abs(x.d))}</span></td><td class="note">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+      ${bigCh.length ? `<h3>What changed the most from the ${prevYear} budget</h3><table class="plain"><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th>Why</th></tr></thead><tbody>${bigCh.map(x => `<tr><td>${esc(x.k)} <span class="note">(${x.side === 'income' ? 'coming in' : 'going out'})</span></td><td class="n">${x.b ? peso(x.b) : '–'}</td><td class="n"><b>${peso(x.p)}</b> <span class="note">${sgn(x.side === 'income' ? x.d : -x.d, (x.d > 0 ? '+' : '-') + peso(Math.abs(x.d)))}</span></td><td class="note">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 
     // ── Page 4: decisions (only what the Committee must act on; the rest is in the technical pages) ──
     const miscList = (arr, withAmt) => `<table class="plain"><thead><tr><th>Item</th><th>Past years (${allYears.slice(-3).map(yi => yi.y).join(' / ')})</th>${withAmt ? `<th class="n">${year} amount</th>` : ''}<th>Notes</th></tr></thead><tbody>${arr.map(i => {
