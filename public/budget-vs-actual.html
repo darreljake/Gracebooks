@@ -582,6 +582,7 @@
       <button type="button" class="wiz-footer-btn wiz-cancel-btn" data-wz="close">Cancel</button>
       <label class="wz-doc-opt" title="Off = plain version for the Finance Committee and the congregation. On = adds the detailed tables and formulas at the back."><input type="checkbox" id="wz-doc-tech"> Include technical pages</label>
       <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="print">🖨️ Print proposal</button>
+      <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="printbudget" title="Only the budget lines and the proposed amounts - the page to submit">🖨️ Print budget only</button>
       <button type="button" class="wiz-footer-btn wz-doc-btn" data-wz="archive">📁 Save proposal to Report Archive</button>
       <button type="button" class="wiz-footer-btn wz-draft-btn" data-wz="draft">💾 Save draft</button>
       <button type="button" class="wiz-footer-btn wiz-finalize-btn" data-wz="finalize">✅ Finalize &amp; Apply</button>
@@ -4186,7 +4187,7 @@
       return isInc ? (u >= 100 ? '<span class="pill p-ok">reached the target</span>' : u >= 90 ? '<span class="pill p-ok">almost reached</span>' : '<span class="pill p-under">below the target</span>')
                    : (u > 100 ? '<span class="pill p-over">spent more than planned</span>' : u >= 75 ? '<span class="pill p-ok">within the plan</span>' : '<span class="pill p-under">spent much less</span>'); };
     let pg = 0; const P = {};
-    ['glance', 'budget', 'share', 'decide', 'month', 'lines'].forEach(k => { P[k] = ++pg; });
+    ['glance', 'budget', 'share', 'decide', 'month', 'lines', 'final'].forEach(k => { P[k] = ++pg; });
 
     // ── Page 1: at a glance ──
     const pts = [];
@@ -4214,7 +4215,7 @@
         <dt>Fundraising needed</dt><dd>what we must raise through fundraisers to end the year with the balance we want</dd></dl></div>
       <h3>In short</h3><ul class="points">${pts.map(p => `<li>${p}</li>`).join('')}</ul>
       ${problems.length ? `<div class="draft">Still to settle: ${problems.map(esc).join('; ')}</div>` : ''}
-      <div class="toc"><b>Inside this proposal</b><br>${P.glance}. At a glance (this page)<br>${P.budget}. The ${year} budget - the final totals in one table<br>${P.share}. Out of every ₱100, and what changed the most<br>${P.decide}. Decisions needed<br>${P.month}. Month by month - when to hold fundraisers<br>${P.lines}. Line by line - ${prevYear} budget, ${prevYear} actual and ${year} proposed, with what each line is for${tech ? '<br>Technical pages A-D (for the Treasurer and Auditor): how each line was worked out, details and formulas' : ''}</div></div>`;
+      <div class="toc"><b>Inside this proposal</b><br>${P.glance}. At a glance (this page)<br>${P.budget}. The ${year} budget - the final totals in one table<br>${P.share}. Out of every ₱100, and what changed the most<br>${P.decide}. Decisions needed<br>${P.month}. Month by month - when to hold fundraisers<br>${P.lines}. Line by line - ${prevYear} budget, ${prevYear} actual and ${year} proposed, with what each line is for<br>${P.final}. The ${year} budget to submit - budget lines and amounts only${tech ? '<br>Technical pages A-D (for the Treasurer and Auditor): how each line was worked out, details and formulas' : ''}</div></div>`;
 
     // ── Page 2: the final budget in one table (groups only), fundraising included ──
     const bRow = (g, isInc) => `<tr><td>${esc(g.m)}</td><td class="n">${g.budget ? peso(g.budget) : '–'}</td><td class="n">${prevInfo ? peso(prevVal(g)) : '–'}</td><td>${prevInfo ? status(g, isInc) : ''}</td><td class="n"><b>${peso(g.prop)}</b></td></tr>`;
@@ -4276,6 +4277,7 @@
       p7 += `<tr class="tot"><td colspan="2">TOTAL ${isInc ? 'MONEY COMING IN' : 'MONEY GOING OUT'}</td><td class="n">${peso(T[side].budget)}</td><td class="n">${prevInfo ? peso(T[side].actual) : '–'}</td>${hasFull ? `<td class="n">${peso(T[side].full)}</td>` : ''}<td class="n">${peso(T[side].prop)}</td></tr></tbody></table>`;
     });
     p7 += '</div>';
+    p7 += `<div class="page"><h2>${P.final}. ${year} Budget</h2><div class="sub">January - December ${year}</div>${FB_CSS}${finalBudgetTable()}</div>`;
     h = h.slice(0, page7At) + p7 + h.slice(page7At);
     if (tech) {
     // ── Appendix A: detailed lines ──
@@ -4352,6 +4354,49 @@
     }
     return h;
   }
+  // The budget to submit (owner request): only the lines and the proposed amount - no prior year, no balances, no notes.
+  // Income lines, plus the fundraising target when one is needed (it is part of what the budget counts on), then spending.
+  function finalBudgetTable() {
+    const { res, newKeys } = buildProposal();
+    const gap = cashForecast().gap;
+    const side = sd => {
+      const keys = lines(sd).concat(newKeys[sd]).filter(k => (res[sd][k] || 0) !== 0);
+      const groups = []; keys.forEach(k => { const m = k.includes(' - ') ? mainOf(k) : ''; let g = groups[groups.length - 1]; if (!g || g.m !== m) groups.push(g = { m, keys: [] }); g.keys.push(k); });
+      let rows = '', tot = 0;
+      groups.forEach(g => {
+        const sub = g.keys.reduce((t, k) => t + (res[sd][k] || 0), 0); tot += sub;
+        if (g.m) {
+          rows += `<tr class="fb-main"><td>${esc(g.m)}</td><td class="n">${g.keys.length > 1 ? '' : peso(sub)}</td></tr>`;
+          if (g.keys.length > 1) { g.keys.forEach(k => { rows += `<tr><td class="fb-sub">${esc(k.slice(g.m.length + 3))}</td><td class="n">${peso(res[sd][k] || 0)}</td></tr>`; }); rows += `<tr class="fb-subtot"><td class="fb-sub">Total ${esc(g.m)}</td><td class="n">${peso(sub)}</td></tr>`; }
+        } else g.keys.forEach(k => { rows += `<tr class="fb-main"><td>${esc(k)}</td><td class="n">${peso(res[sd][k] || 0)}</td></tr>`; });
+      });
+      return { rows, tot };
+    };
+    const I = side('income'), E = side('expense');
+    const fundRow = gap ? `<tr class="fb-main"><td>Fundraising (target)</td><td class="n">${peso(gap)}</td></tr>` : '';
+    return `<table class="fb"><thead><tr><th>Budget line</th><th class="n">${year}</th></tr></thead><tbody>
+      <tr class="fb-head"><td colspan="2">INCOME</td></tr>${I.rows}${fundRow}
+      <tr class="fb-tot"><td>TOTAL INCOME</td><td class="n">${peso(I.tot + gap)}</td></tr>
+      <tr class="fb-head"><td colspan="2">EXPENSES</td></tr>${E.rows}
+      <tr class="fb-tot"><td>TOTAL EXPENSES</td><td class="n">${peso(E.tot)}</td></tr></tbody></table>`;
+  }
+  const FB_CSS = `<style>
+      table.fb { width: 100%; border-collapse: collapse; font-size: 13px; }
+      table.fb th { background: #8B0000; color: #fff; text-align: left; padding: 7px 10px; } table.fb th.n, table.fb td.n { text-align: right; white-space: nowrap; width: 160px; }
+      table.fb td { padding: 5px 10px; border-bottom: 1px solid #eee; }
+      .fb-head td { background: #f4f6f7; color: #8B0000; font-weight: bold; padding-top: 10px; }
+      .fb-main td { font-weight: bold; } .fb-sub { padding-left: 28px !important; } .fb-subtot td { font-style: italic; border-top: 1px solid #ccc; }
+      .fb-tot td { font-weight: bold; border-top: 2px solid #8B0000; font-size: 14px; }
+      tr { page-break-inside: avoid; }
+    </style>`;
+  async function printFinalBudget() {
+    if (!isTreasurer()) return;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups for this page to print the budget.'); return; }
+    await ensureForecastData();
+    w.document.open(); w.document.write(buildReportSnapshotShell(`${year} Budget`, `January - December ${year}`, FB_CSS + finalBudgetTable())); w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* user can print from the tab */ } }, 400);
+  }
   async function printProposal() {
     if (!isTreasurer()) return;
     const w = window.open('', '_blank');
@@ -4408,6 +4453,7 @@
       else if (a === 'draft') saveDraft();
       else if (a === 'finalize') finalize();
       else if (a === 'print') printProposal();
+      else if (a === 'printbudget') printFinalBudget();
       else if (a === 'usedesc') {
         const tr = b.closest('tr[data-key]'); const side = tr.dataset.side, key = tr.dataset.key;
         const cur = String(descState[side][key] || '').trim(); const sug = 'Kasama: ' + descSuggest(side, key).map(x => x.label).join(', ') + '.';
