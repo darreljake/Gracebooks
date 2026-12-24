@@ -3326,6 +3326,7 @@
     let html = `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th>${years.map(yi => `<th class="n">${yearHead(yi)}</th>`).join('')}
       <th class="n">Average</th><th class="n">Growth / yr</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${prevYear} budget</th><th>Notes / for confirmation</th></tr></thead><tbody>`;
     let curMain = null; const tot = { vals: years.map(() => 0), avg: 0, cur: 0, prop: 0 };
+    const open = unmatchedCats(side).map(hk => ({ hk, sug: suggestLine(side, hk) }));
     ls.forEach(key => {
       const m = mainOf(key);
       if (m !== curMain && key.includes(' - ')) { curMain = m; html += `<tr class="wz-group"><td colspan="${ncol}">${esc(m)}</td></tr>`; }
@@ -3334,7 +3335,7 @@
       c.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += c.avg; tot.cur += c.cur; tot.prop += p;
       const label = key.includes(' - ') ? key.slice(m.length + 3) : key;
       const useInfl = INFL_METHODS.has(st.method);
-      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}</td>${c.vals.map(v => `<td class="n">${v ? (v < 0 ? sgn(v, peso(v)) : peso(v)) : '<span class="wz-muted">–</span>'}</td>`).join('')}
+      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}${aliasHtml(side, key, open)}</td>${c.vals.map(v => `<td class="n">${v ? (v < 0 ? sgn(v, peso(v)) : peso(v)) : '<span class="wz-muted">–</span>'}</td>`).join('')}
         <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
         <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
         <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
@@ -3344,7 +3345,7 @@
     });
     html += `<tr class="wz-total"><td>Total ${side}</td>${tot.vals.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td class="n">${peso(tot.avg)}</td><td></td><td class="n">${peso(tot.cur)}</td><td></td><td></td><td class="n">${peso(tot.prop)}</td><td class="n">${deltaHtml(tot.prop, tot.cur)}</td><td></td></tr>`;
     html += '</tbody></table></div>';
-    pane.innerHTML = manualPanel(side) + html + unmatchedLiveNote(side);
+    pane.innerHTML = manualPanel(side) + oldNameNote(side, open) + html + unmatchedLiveNote(side);
   }
   function unmatchedLiveNote(side) {
     const misc = miscItems.filter(i => i.side === side);
@@ -3727,6 +3728,65 @@
     pane.innerHTML = html;
   }
 
+  // ── old names (same nature, different name in earlier years) ──
+  // Suggestions only: nothing is matched until the Treasurer picks it (saved in budgetWizardHistoryMap).
+  const STOP = new Set(['and', 'of', 'the', 'for', 'to', 'a', 'sa', 'ng', 'fund', 'expense', 'fee', 'other', 'misc', 'miscellaneous', 'church', 'income']);
+  const SYN = [['electric', 'electricity', 'meralco', 'power', 'light', 'batelec'], ['internet', 'wifi', 'broadband'], ['telephone', 'phone', 'communication', 'load'],
+    ['transportation', 'transport', 'travel', 'fare', 'gasoline', 'fuel', 'gas'], ['salary', 'wage', 'compensation', 'sweldo'], ['repair', 'maintenance', 'upkeep'],
+    ['supply', 'supplies', 'material'], ['food', 'meal', 'snack', 'refreshment'], ['rent', 'rental'], ['christmas', 'xmas'], ['honorarium', 'honoraria'],
+    ['offering', 'collection'], ['donation', 'contribution']];
+  const synOf = {}; SYN.forEach(g => g.forEach(w => { synOf[w] = g[0]; }));
+  const words = t => [...new Set(norm(t).split(' ').map(w => {
+    if (synOf[w]) return synOf[w];
+    const one = w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w;
+    return synOf[one] || one;
+  }).filter(w => w.length > 1 && !STOP.has(w)))];
+  const sameWord = (a, b) => a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5));
+  const dice = (a, b) => (a.length && b.length) ? (a.filter(x => b.some(y => sameWord(x, y))).length + b.filter(y => a.some(x => sameWord(x, y))).length) / (a.length + b.length) : 0;
+  function suggestLine(side, hk) {
+    let best = null;
+    lines(side).forEach(k => {
+      const tail = dice(words(lastSeg(hk)), words(lastSeg(k)));
+      if (!tail) return;                                        // the same main category alone is not a match
+      const score = tail * 0.8 + dice(words(hk), words(k)) * 0.2;
+      if (score >= 0.4 && (!best || score > best.score)) best = { key: k, score };
+    });
+    return best && best.key;
+  }
+  const unmatchedCats = side => Object.keys(histCats[side]).filter(hk => !savedMap[side][hk] && mapOf(side, hk) === '__misc')
+    .sort((a, b) => histCats[side][b].total - histCats[side][a].total);
+  const yearsOfCat = (side, hk) => Object.keys(histCats[side][hk].byYear).sort().join(', ');
+  // Under each budget line: the old names counted into it, and a picker to add one.
+  function aliasHtml(side, key, open) {
+    const own = norm(lastSeg(key));
+    const mine = Object.keys(histCats[side]).filter(hk => mapOf(side, hk) === key && norm(lastSeg(hk)) !== own);
+    let h = mine.map(hk => `<div class="wz-muted">+ ${esc(hk)} (${yearsOfCat(side, hk)}) <button type="button" class="smart-btn" data-wz="unalias" data-side="${side}" data-hk="${esc(hk)}" title="Alisin sa line na ito">×</button></div>`).join('');
+    if (open.length) {
+      const ranked = open.map(o => ({ ...o, hit: o.sug === key })).sort((a, b) => b.hit - a.hit);
+      h += `<select class="wz-sel" data-f="alias" style="max-width:200px;font-size:11px;margin-top:3px;"><option value="">🔗 idagdag ang dating pangalan…</option>${ranked.map(o => `<option value="${esc(o.hk)}">${o.hit ? '★ ' : ''}${esc(o.hk)} (${yearsOfCat(side, o.hk)})</option>`).join('')}</select>`;
+    }
+    return h;
+  }
+  function oldNameNote(side, open) {
+    if (!open.length) return '';
+    const n = open.filter(o => o.sug).length;
+    return `<div class="wz-note warn">${open.length} lumang ${side} category ang hindi pa naka-match sa budget line, kaya hindi kasama sa history nito. ${n ? `May mungkahi sa ${n} (★). ` : ''}Piliin sa ilalim ng line ("🔗 idagdag ang dating pangalan"), o ayusin lahat sa <strong>Historical records</strong> tab.${n ? ` <button type="button" class="smart-btn" data-wz="acceptsug" data-side="${side}">Tanggapin ang ${n} mungkahi</button>` : ''}</div>`;
+  }
+  // changes: [[histKey, target or null]]. A line still on its automatic method gets the method that fits its new history.
+  function applyMatches(side, changes) {
+    const auto = lines(side).filter(k => stateOf(side, k).method === defaultMethod(side, k));
+    changes.forEach(([hk, target]) => { if (target) savedMap[side][hk] = target; else delete savedMap[side][hk]; });
+    markDirty(); buildYears(); buildMisc();
+    auto.forEach(k => { stateOf(side, k).method = defaultMethod(side, k); });
+    basisNote(); renderActive();
+  }
+  const setMatch = (side, hk, target) => applyMatches(side, [[hk, target]]);
+  function acceptSuggestions(side) {
+    const found = unmatchedCats(side).map(hk => ({ hk, key: suggestLine(side, hk) })).filter(x => x.key);
+    if (!found.length || !confirm(`I-match ang mga ito?\n\n${found.map(x => `${x.hk}  →  ${x.key}`).join('\n')}\n\nPwede pa ring baguhin ang bawat isa pagkatapos.`)) return;
+    applyMatches(side, found.map(x => [x.hk, x.key]));
+  }
+
   // ── historical mapping ──
   function renderMap() {
     const pane = $('wz-pane-map');
@@ -3736,14 +3796,18 @@
     const used = new Set(allYears.filter(y => y.source === 'hist').map(y => y.y));
     let html = `<div class="wz-note">Imported historical years: <strong>${hy.join(', ')}</strong> (all funds as in the old statements, pass-through already left out). Years used by the wizard as historical: <strong>${[...used].join(', ') || 'none'}</strong> - a year that GraceBooks itself recorded uses GraceBooks instead, never a mix. Each historical category is matched to a budget line automatically by name; change a match below if it is wrong. <strong>Miscellaneous review</strong> = not a regular line, evaluate it there; <strong>Ignore</strong> = leave it out of the proposal. Matches are saved with <strong>Save draft</strong> / <strong>Finalize</strong>.</div>`;
     SIDES.forEach(side => {
-      const cats = Object.entries(histCats[side]).sort((a, b) => b[1].total - a[1].total);
+      const isOpen = hk => !savedMap[side][hk] && mapOf(side, hk) === '__misc';
+      const cats = Object.entries(histCats[side]).sort((a, b) => (isOpen(b[0]) - isOpen(a[0])) || (b[1].total - a[1].total));
+      const nSug = unmatchedCats(side).filter(hk => suggestLine(side, hk)).length;
       html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Income categories' : '🧾 Expense categories'}</h4>`;
       if (!cats.length) { html += '<div class="wz-note">None.</div>'; return; }
+      if (nSug) html += `<div style="margin-bottom:8px;"><button type="button" class="smart-btn" data-wz="acceptsug" data-side="${side}">Tanggapin ang ${nSug} mungkahi</button></div>`;
       html += `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Historical category</th>${hy.map(y => `<th class="n">${y}</th>`).join('')}<th>Matched to</th></tr></thead><tbody>`;
       cats.forEach(([hk, c]) => {
         const cur = mapOf(side, hk); const isAuto = !savedMap[side][hk];
+        const sug = isOpen(hk) ? suggestLine(side, hk) : null;
         html += `<tr data-side="${side}" data-hk="${esc(hk)}"><td>${esc(hk)}</td>${hy.map(y => `<td class="n">${c.byYear[y] ? peso(c.byYear[y]) : '<span class="wz-muted">–</span>'}</td>`).join('')}
-          <td><select class="wz-sel" data-f="map" style="max-width:260px;"><option value="__misc"${cur === '__misc' ? ' selected' : ''}>Miscellaneous review</option><option value="__ignore"${cur === '__ignore' ? ' selected' : ''}>Ignore</option>${lines(side).map(k => `<option value="${esc(k)}"${cur === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>${isAuto ? ' <span class="wz-muted">auto</span>' : ''}</td></tr>`;
+          <td><select class="wz-sel" data-f="map" style="max-width:260px;"><option value="__misc"${cur === '__misc' ? ' selected' : ''}>Miscellaneous review</option><option value="__ignore"${cur === '__ignore' ? ' selected' : ''}>Ignore</option>${lines(side).map(k => `<option value="${esc(k)}"${cur === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>${isAuto ? ' <span class="wz-muted">auto</span>' : ''}${sug ? `<div class="wz-muted">Mungkahi: ${esc(sug)} <button type="button" class="smart-btn" data-wz="usesug" data-side="${side}" data-hk="${esc(hk)}">Gamitin</button></div>` : ''}</td></tr>`;
       });
       html += '</tbody></table></div>';
     });
@@ -4461,6 +4525,9 @@
       }
       else if (a === 'archive') archiveProposal();
       else if (a === 'addmanual') addManual(b.dataset.side);
+      else if (a === 'usesug') setMatch(b.dataset.side, b.dataset.hk, suggestLine(b.dataset.side, b.dataset.hk));
+      else if (a === 'unalias') setMatch(b.dataset.side, b.dataset.hk, null);
+      else if (a === 'acceptsug') acceptSuggestions(b.dataset.side);
       else if (a === 'delmanual') { manualLines = manualLines.filter(m => m.id !== b.dataset.id); markDirty(); renderLines(activeTab); }
       else if (a === 'fcapply') { const fc = cashForecast(); fcState.fund = fc.place.slice(); markDirty(); renderCash(); }
       else if (a === 'fcclear') { fcState.fund = Array(12).fill(0); markDirty(); renderCash(); }
@@ -4482,12 +4549,12 @@
       if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
       if (t.closest('tr[data-man]')) onManualInput(e);
       else if (t.closest('#wz-pane-cash')) onCashInput(e);
+      else if (t.dataset.f === 'alias') { if (t.value) setMatch(t.closest('tr[data-key]').dataset.side, t.value, t.closest('tr[data-key]').dataset.key); }
       else if (t.closest('#wz-pane-income, #wz-pane-expense')) onLineInput(e);
       else if (t.closest('#wz-pane-misc')) onMiscInput(e);
       else if (t.dataset.f === 'desc') { const tr = t.closest('tr[data-key]'); descState[tr.dataset.side][tr.dataset.key] = String(t.value || '').slice(0, 500); markDirty(); }
       else if (t.dataset.f === 'map') {
-        const tr = t.closest('tr[data-hk]'); savedMap[tr.dataset.side][tr.dataset.hk] = t.value;
-        markDirty(); buildYears(); buildMisc(); renderMap();
+        const tr = t.closest('tr[data-hk]'); setMatch(tr.dataset.side, tr.dataset.hk, t.value);
       }
     });
   }
