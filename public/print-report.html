@@ -3170,8 +3170,19 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     const grossReceipts = showsProceeds ? projectGrossReceiptsTotal(project.id) : 0;
     const expensesIncurred = showsProceeds ? projectExpensesIncurredTotal(project.id) : 0;
     const netProceeds = grossReceipts - expensesIncurred;
-    const costTotal = projectCostTotal(project.id);
-    const fundingTotal = projectFundingTotal(project.id);
+    // Gross basis (copied from special-projects.html projectTotals - keep in step): linked Church Fund entries are the
+    // spending, not funding; the church only funds what the contributions did not cover.
+    const grossBasis = showsProceeds && project.proceedsBasis === 'gross';
+    let costTotal = projectCostTotal(project.id);
+    let fundingTotal = projectFundingTotal(project.id);
+    let subsidy = 0;
+    const shownEntries = grossBasis ? projectEntries.filter(e => e.sourceType !== 'Church Fund') : projectEntries;
+    if (grossBasis) {
+      costTotal = Math.max(costTotal, Number(project.targetCost || 0), expensesIncurred);
+      const raised = grossReceipts + shownEntries.reduce((s, e) => s + Number(e.amount || 0), 0);
+      subsidy = Math.max(0, costTotal - raised);
+      fundingTotal = raised + subsidy;
+    }
     const remainingNeed = Math.max(0, costTotal - fundingTotal);
     const surplus = Math.max(0, fundingTotal - costTotal);
     const isClosed = project.status === 'Closed';
@@ -3201,7 +3212,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           </tr>`).join('')}`;
     }).join('');
 
-    const fundingGroups = groupRows(projectEntries, e => SPECIAL_PROJECT_SOURCE_LABELS[e.sourceType] || 'Other Contributions');
+    const fundingGroups = groupRows(shownEntries, e => SPECIAL_PROJECT_SOURCE_LABELS[e.sourceType] || 'Other Contributions');
     const fundingRows = Object.keys(fundingGroups).sort((a, b) => {
       const order = ['Church Funds', 'Pledges', 'Direct Contributions', 'Other Contributions'];
       const ai = order.indexOf(a) === -1 ? order.length : order.indexOf(a);
@@ -3303,7 +3314,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <tr class="section-header"><td colspan="3">${escapeHtml(proceedsHeading)}</td></tr>
           <tr><td class="col-desc indent-1" style="color:#667085;">Total ${escapeHtml(grossLabel)}</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(grossReceipts)}</td></tr>
           <tr><td class="col-desc indent-1" style="color:#667085;">Expenses Incurred</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(expensesIncurred)}</td></tr>
-          <tr class="total-row"><td class="col-desc">Net Proceeds</td><td class="col-sub"></td><td class="col-main ${netProceeds < 0 ? 'amount-negative' : 'amount-positive'}">₱ ${fmt(netProceeds)}</td></tr>
+          <tr class="total-row"><td class="col-desc">${grossBasis ? (netProceeds < 0 ? 'Shortfall' : 'Surplus') : 'Net Proceeds'}</td><td class="col-sub"></td><td class="col-main ${netProceeds < 0 ? 'amount-negative' : 'amount-positive'}">₱ ${fmt(netProceeds)}</td></tr>
           ${(Array.isArray(project.proceedsPostings) && project.proceedsPostings.length) ? project.proceedsPostings.map(p => { const amt = Number(p.amount || 0); return `<tr><td class="col-desc indent-1" style="color:#667085;">${p.kind === 'adjustment' ? 'Correction' : 'Posted to Income'}${p.date ? ' \u2014 ' + escapeHtml(String(p.date).slice(0, 10)) : ''}</td><td class="col-sub"></td><td class="col-main" style="color:${amt < 0 ? '#c0392b' : '#1e8449'};">${amt < 0 ? '-' : ''}₱ ${fmt(Math.abs(amt))}</td></tr>`; }).join('') + `<tr><td class="col-desc indent-1" style="color:#667085;"><strong>Total Posted to Income</strong></td><td class="col-sub"></td><td class="col-main" style="color:#1e8449;"><strong>${project.proceedsPostings.reduce((s, p) => s + Math.round(Number(p.amount || 0) * 100), 0) < 0 ? '-' : ''}₱ ${fmt(Math.abs(project.proceedsPostings.reduce((s, p) => s + Math.round(Number(p.amount || 0) * 100), 0)) / 100)}</strong></td></tr>` : ''}
           ${(!(Array.isArray(project.proceedsPostings) && project.proceedsPostings.length) && project.linkedIncomeId) ? `<tr><td class="col-desc indent-1" style="color:#667085;">Posted to Income</td><td class="col-sub"></td><td class="col-main" style="color:#1e8449;">₱ ${fmt(project.linkedIncomeAmount || 0)}${project.linkedIncomePostedAt ? ' on ' + escapeHtml(String(project.linkedIncomePostedAt).slice(0, 10)) : ''}</td></tr>` : ''}
           <tr class="spacer-row"><td colspan="3"></td></tr>
@@ -3316,11 +3327,13 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <tr><td class="col-desc indent-1" style="color:#667085;">Actual</td><td class="col-sub"></td><td class="col-main" style="color:#1e8449;">₱ ${fmt(actualCostTotal)}</td></tr>
           <tr><td class="col-desc indent-1" style="color:#667085;">Estimated</td><td class="col-sub"></td><td class="col-main" style="color:#9a5b00;">₱ ${fmt(estimatedCostTotal)}</td></tr>
           <tr class="spacer-row"><td colspan="3"></td></tr>` : ''}
-          ${costRows || '<tr><td class="indent-1 col-desc" colspan="3" style="color:#aaa;padding:8px 0;">No cost breakdown recorded.</td></tr>'}
+          ${costRows || `<tr><td class="indent-1 col-desc" colspan="3" style="color:#aaa;padding:8px 0;">${grossBasis ? 'See Actual Expenses below.' : 'No cost breakdown recorded.'}</td></tr>`}
           <tr class="spacer-row"><td colspan="3"></td></tr>
 
           <tr class="section-header"><td colspan="3">Source of Funding</td></tr>
-          ${fundingRows || '<tr><td class="indent-1 col-desc" colspan="3" style="color:#aaa;padding:8px 0;">No funding sources recorded.</td></tr>'}
+          ${grossBasis ? `<tr><td class="col-desc indent-1" style="font-weight:bold;">${escapeHtml(grossLabel)}</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(grossReceipts)}</td></tr>` : ''}
+          ${fundingRows || (grossBasis ? '' : '<tr><td class="indent-1 col-desc" colspan="3" style="color:#aaa;padding:8px 0;">No funding sources recorded.</td></tr>')}
+          ${subsidy > 0 ? `<tr><td class="col-desc indent-1" style="font-weight:bold;">Church Funds (shortfall)</td><td class="col-sub"></td><td class="col-main">₱ ${fmt(subsidy)}</td></tr>` : ''}
           ${linkedExpenses.length ? `
           <tr class="spacer-row"><td colspan="3"></td></tr>
           <tr class="section-header"><td colspan="3">Actual Expenses (Paid)</td></tr>

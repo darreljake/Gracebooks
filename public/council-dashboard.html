@@ -2258,9 +2258,13 @@
       let postings = [];
       if (Array.isArray(p.proceedsPostings) && p.proceedsPostings.length) postings = p.proceedsPostings;
       else if (p.linkedIncomeId) postings = [{ amount: Number(p.linkedIncomeAmount || 0) }];
+      // Gross-basis projects (copied from special-projects.html - keep in step): linked church-fund entries are the
+      // spending itself, so "church funds put in" is only what the contributions did not cover.
+      const grossBasis = p.proceedsBasis === 'gross' && (p.projectType === 'Fund Raising' || (p.projectType === 'Activity Contribution' && p.postProceedsToGeneralFund === true));
+      const cost = grossBasis ? Math.max(plannedCost, expensesIncurred) : plannedCost;
       return {
         name: p.name || 'Special Project', type: p.projectType || 'Project Fund', status: p.status || 'Open',
-        target: plannedCost, raised: otherFunding + grossReceipts, churchFund, grossReceipts, costs: expensesIncurred,
+        target: cost, raised: otherFunding + grossReceipts, churchFund: grossBasis ? Math.max(0, cost - otherFunding - grossReceipts) : churchFund, grossReceipts, costs: expensesIncurred,
         net: grossReceipts - expensesIncurred, posted: sumF(postings, x => Number(x.amount || 0))
       };
     });

@@ -678,6 +678,21 @@
     <div class="card entry-card">
       <h3>📝 Record Contribution</h3>
 
+      <div id="voice-panel" style="background:#f4f8fb; border:1px solid #d4e6f1; border-radius:10px; padding:12px; margin-bottom:16px;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" id="voice-btn" style="background:#1a5276; color:white; border:none; border-radius:8px; padding:10px 14px; font-weight:600; cursor:pointer;">🎤 Voice mode</button>
+          <select id="voice-lang" aria-label="Voice language" style="width:auto;">
+            <option value="en-PH">English</option>
+            <option value="fil-PH">Tagalog</option>
+          </select>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <input type="text" id="voice-text" placeholder="o i-type / i-dictate dito" autocomplete="off" />
+          <button type="button" id="voice-fill" style="background:#666; color:white; border:none; border-radius:8px; padding:0 14px; cursor:pointer;">Punan</button>
+        </div>
+        <div id="voice-status" aria-live="polite" style="font-size:12px; color:#555; margin-top:8px; line-height:1.5;">Halimbawa: "Juan Dela Cruz, tithes, 500 pesos, cash" o "member 25, pledge, 1000, add". Sabihin ang "add" sa dulo para ilagay agad sa listahan.</div>
+      </div>
+
       <div class="row-year-date">
         <div class="form-group" style="flex: 1; margin-bottom: 0;">
           <label>Budget Year</label>
@@ -896,7 +911,8 @@
     </div>
   </div>
 
-<script type="module">
+<script src="voice-entry.js"></script>
+  <script type="module">
   // Escape user-entered text (member names, notes, budget details) before it
   // goes into innerHTML - the members roster and draft entries are free text
   // that a Money Counter can create, so they must never render as markup.
@@ -1711,6 +1727,116 @@
       box.style.display = 'none';
     }
   });
+
+  // ── VOICE MODE ──────────────────────────────────────────────────────────
+  // Fills the form from one sentence (voice-entry.js). It only reaches the draft list when the counter says "add" and
+  // both the giver and the amount were understood in that same sentence; saving is still the usual review step.
+  const voiceStatus = (html) => { document.getElementById('voice-status').innerHTML = html; };
+
+  async function applyVoice(sentence) {
+    const select = document.getElementById('budget-category');
+    const v = window.GraceBooksVoice.parse(sentence, Array.from(select.options).map(o => o.value));
+    const got = [];
+    const set = (id, value) => { document.getElementById(id).value = value; };
+
+    if (v.type) {
+      const btn = Array.from(document.querySelectorAll('.type-btn')).find(b => b.getAttribute('onclick').includes(`'${v.type}'`));
+      if (btn) { window.handleTypeChange(v.type, btn); got.push(v.type); }
+    }
+    if (v.category) { set('budget-category', v.category); window.toggleBudgetDetails(); got.push(v.category); }
+
+    const nameDisplay = document.getElementById('member-name-display');
+    const needsMember = document.getElementById('member-section').style.display !== 'none';
+    let memberOk = !needsMember;
+    let problem = '';
+    if (needsMember && v.isNew) {
+      set('member-option', 'new'); window.toggleMemberFields();
+      set('new-first-name', v.first); set('new-last-name', v.last);
+      if (v.first) got.push(`Bagong member: ${v.first} ${v.last}`);
+      problem = 'Tingnan ang spelling ng bagong pangalan bago i-add.';   // never auto-added
+    } else if (needsMember && (v.memberNo || v.nameWords.length)) {
+      set('member-option', 'existing'); window.toggleMemberFields();
+      // A giver named now replaces whoever was on the form, even when not found.
+      set('member-code-search', ''); nameDisplay.value = ''; nameDisplay.dataset.memberId = '';
+      let match = null, candidates = [];
+      if (v.memberNo) {
+        match = searchMembersByCodeInCache(v.memberNo)[0] || await findMemberByCode(v.memberNo);
+      } else {
+        const found = window.GraceBooksVoice.matchMember(v.nameWords, allMembersCache.map(m => ({
+          first: m.data.first || m.data.firstName, last: m.data.last || m.data.lastName, name: getMemberDisplayName(m.data), item: m
+        })));
+        match = found.match; candidates = found.candidates;
+      }
+      if (match) {
+        showMemberResult(match, match.id);
+        set('member-code-search', getMemberCode(match));
+        renderMemberSuggestions([]);
+        memberOk = true;
+        got.push(`${nameDisplay.value} (#${getMemberCode(match)})`);
+      } else {
+        renderMemberSuggestions(candidates);
+        problem = candidates.length ? 'Higit sa isa o hindi sigurado ang pangalan - pumili sa listahan.'
+          : `Walang nakitang member sa "${v.memberNo || v.nameWords.join(' ')}".`;
+      }
+    } else if (needsMember) {
+      problem = 'Walang pangalan o member number na narinig.';
+    }
+
+    if (v.amount > 0) { set('entry-amount', v.amount); got.push(`₱${fmt(v.amount)}`); }
+    if (v.payment) { set('entry-payment', v.payment); got.push(v.payment); }
+    if (v.details) { set('budget-details', v.details); got.push(`Details: ${v.details}`); }
+    if (v.notes) { set('entry-notes', v.notes); got.push(`Notes: ${v.notes}`); }
+    if (v.pledgeTarget !== null) { set('pledge-target', v.pledgeTarget); got.push(`Target ₱${fmt(v.pledgeTarget)}`); }
+    if (v.pledgePaymentNo !== null) { set('pledge-payment-no', v.pledgePaymentNo); got.push(`Payment no. ${v.pledgePaymentNo}`); }
+
+    if (v.add && memberOk && v.amount > 0 && !problem) {
+      await window.saveToDraft();
+      voiceStatus(`✅ Nailagay sa listahan: ${escHtml(got.join(' · '))}`);
+      return;
+    }
+    if (!(v.amount > 0)) problem = `${problem} Walang malinaw na halaga.`.trim();
+    voiceStatus(`${got.length ? 'Napunan: ' + escHtml(got.join(' · ')) : 'Walang naintindihan.'}${problem ? `<br><strong style="color:#9a5b00;">${escHtml(problem)}</strong>` : '<br>I-check, saka pindutin ang "Add to List".'}`);
+  }
+
+  (function initVoice() {
+    const btn = document.getElementById('voice-btn');
+    const box = document.getElementById('voice-text');
+    const lang = document.getElementById('voice-lang');
+    lang.value = localStorage.getItem('graceBooksVoiceLang') || 'en-PH';
+    lang.onchange = () => localStorage.setItem('graceBooksVoiceLang', lang.value);
+    const run = text => { if (text.trim()) applyVoice(text).catch(e => { console.error(e); voiceStatus(escHtml('Error: ' + e.message)); }); };
+    document.getElementById('voice-fill').onclick = () => run(box.value);
+    box.addEventListener('keydown', e => { if (e.key === 'Enter') run(box.value); });
+
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      btn.style.display = 'none'; lang.style.display = 'none';
+      voiceStatus('Walang built-in na voice sa browser/app na ito. Pindutin ang box sa itaas, gamitin ang 🎤 ng keyboard, saka "Punan".');
+      return;
+    }
+    let listening = null;
+    btn.onclick = () => {
+      if (listening) { listening.stop(); return; }
+      const rec = new Recognition();
+      rec.lang = lang.value;
+      rec.interimResults = true;
+      let heard = '';
+      rec.onresult = e => {
+        const text = Array.from(e.results).map(r => r[0].transcript).join(' ');
+        box.value = text;
+        if (e.results[e.results.length - 1].isFinal) heard = text;
+      };
+      rec.onerror = e => {
+        voiceStatus(e.error === 'not-allowed' || e.error === 'service-not-allowed'
+          ? 'Hindi pinayagan ang mikropono. I-allow ito sa browser settings.'
+          : e.error === 'network' ? 'Kailangan ng internet para sa voice mode.' : 'Walang narinig - subukan ulit.');
+      };
+      rec.onend = () => { listening = null; btn.textContent = '🎤 Voice mode'; run(heard); };
+      listening = rec;
+      btn.textContent = '⏹️ Nakikinig... (pindutin para tumigil)';
+      try { rec.start(); } catch (e) { listening = null; btn.textContent = '🎤 Voice mode'; }
+    };
+  })();
 
   // ── 5. SAVE TO DRAFT ────────────────────────────────────────────────────
   window.saveToDraft = async function() {
