@@ -249,17 +249,14 @@
             <input type="date" id="project-date" />
           </div>
         </div>
-        <div class="form-group" id="proceeds-option-group" style="display:none;">
-          <label class="checkline"><input type="checkbox" id="project-post-proceeds" onchange="syncProceedsOption()" /> <span>Post this activity's proceeds as income to the General Fund</span></label>
-          <div class="muted" style="margin-top:6px;">Adds a Proceeds tab for tallying what the activity collected against what it spent, plus a Treasurer-only action to post the net proceeds into General Fund income (Cash on Hand or Cash in Bank). Leave this unticked to keep the project as a plain cost/funding tracker.</div>
-        </div>
         <div class="form-group" id="proceeds-basis-group" style="display:none;">
-          <label>Ano ang papasok na income sa General Fund?</label>
+          <label>Income sa General Fund</label>
           <select id="project-proceeds-basis">
+            <option value="">Huwag i-post (tracker ng gastos at pondo lang)</option>
             <option value="net">Net proceeds lang (nakolekta bawas gastos)</option>
-            <option value="gross">Buong contribution (ang gastos ay hiwalay na expense sa General Fund)</option>
+            <option value="gross">Buong contribution (hiwalay na expense ang gastos)</option>
           </select>
-          <div class="muted" style="margin-top:6px;">Piliin ang "Buong contribution" kapag gusto ng church na makita sa report ang lahat ng nakolekta bilang income at lahat ng gastos bilang expense.</div>
+          <div class="muted" style="margin-top:6px;">"Buong contribution": lalabas sa report ang lahat ng nakolekta bilang income at lahat ng gastos bilang expense.</div>
         </div>
         <div class="form-group">
           <label>Notes</label>
@@ -898,21 +895,20 @@
       document.getElementById('project-type').value = project ? (project.projectType || 'Activity Contribution') : 'Activity Contribution';
       document.getElementById('project-date').value = project ? (project.startDate || todayIso) : todayIso;
       document.getElementById('project-notes').value = project ? (project.notes || '') : '';
-      document.getElementById('project-post-proceeds').checked = project ? project.postProceedsToGeneralFund === true : false;
-      document.getElementById('project-proceeds-basis').value = project && project.proceedsBasis === 'gross' ? 'gross' : 'net';
+      document.getElementById('project-proceeds-basis').value = !project || !proceedsEnabled(project) ? '' : (project.proceedsBasis === 'gross' ? 'gross' : 'net');
       syncProceedsOption();
       openModal('project-modal');
       setTimeout(() => document.getElementById('project-name').focus(), 50);
     }
 
-    // The opt-in only applies to Activity Contribution - Fund Raising projects
-    // always post proceeds, every other type never does.
+    // Activity Contribution may post nothing, net or gross; Fund Raising always
+    // posts (net or gross); every other type never posts.
     function syncProceedsOption() {
-      const isActivity = document.getElementById('project-type').value === 'Activity Contribution';
-      document.getElementById('proceeds-option-group').style.display = isActivity ? 'block' : 'none';
-      if (!isActivity) document.getElementById('project-post-proceeds').checked = false;
-      const proceeds = document.getElementById('project-type').value === 'Fund Raising' || document.getElementById('project-post-proceeds').checked;
-      document.getElementById('proceeds-basis-group').style.display = proceeds ? 'block' : 'none';
+      const type = document.getElementById('project-type').value;
+      const select = document.getElementById('project-proceeds-basis');
+      document.getElementById('proceeds-basis-group').style.display = type === 'Activity Contribution' || type === 'Fund Raising' ? 'block' : 'none';
+      select.options[0].hidden = select.options[0].disabled = type === 'Fund Raising';
+      if (type === 'Fund Raising' && !select.value) select.value = 'net';
     }
 
     function openCostModal(costId = '') {
@@ -1034,11 +1030,11 @@
         projectType,
         startDate: document.getElementById('project-date').value,
         notes: document.getElementById('project-notes').value.trim(),
-        postProceedsToGeneralFund: projectType === 'Activity Contribution' && document.getElementById('project-post-proceeds').checked,
+        postProceedsToGeneralFund: projectType === 'Activity Contribution' && document.getElementById('project-proceeds-basis').value !== '',
         updatedAt: new Date().toISOString()
       };
       payload.proceedsBasis = (projectType === 'Fund Raising' || payload.postProceedsToGeneralFund)
-        ? document.getElementById('project-proceeds-basis').value : 'net';
+        ? (document.getElementById('project-proceeds-basis').value || 'net') : 'net';
       // A project that already posted net proceeds must not lose its proceeds
       // workspace - the Undo Posting action lives there, so the posted income doc
       // would be stranded with no way to reverse it from this page.
@@ -1066,7 +1062,7 @@
         document.getElementById('project-name').value = '';
         document.getElementById('project-notes').value = '';
         document.getElementById('project-date').value = todayIso;
-        document.getElementById('project-post-proceeds').checked = false;
+        document.getElementById('project-proceeds-basis').value = '';
         await loadProjects();
         activeTab = 'overview';
         renderAll();
@@ -1656,7 +1652,7 @@
       if (!roleIs('Treasurer')) return alert('Only the Treasurer can post net proceeds to income.');
       const project = getActiveProject();
       if (!project) return alert('Select a project first.');
-      if (!proceedsEnabled(project)) return alert('This project is not set up to post proceeds to income. Edit the project and tick "Post this activity\'s proceeds as income to the General Fund".');
+      if (!proceedsEnabled(project)) return alert('This project is not set up to post proceeds to income. Edit the project and choose an option under "Income sa General Fund".');
       const totals = projectTotals(project.id);
       const labels = proceedsLabels(project);
       const sum = proceedsPostingSummary(project, totals);
