@@ -198,6 +198,7 @@
     .account-card.building    { background:linear-gradient(135deg,#7d3c98,#9b59b6); }
     .account-card.mission     { background:linear-gradient(135deg,#d35400,#e67e22); }
     .account-card.investment  { background:linear-gradient(135deg,#1a6b8a,#148f77); }
+    .account-card.dollar      { background:linear-gradient(135deg,#0b5345,#1d8348); }
 
     .acc-icon   { font-size:24px; margin-bottom:8px; }
     .acc-name   { font-size:11px; opacity:0.85; margin-bottom:4px; }
@@ -249,6 +250,11 @@
     .detail-header.building    { background:linear-gradient(135deg,#7d3c98,#9b59b6); }
     .detail-header.mission     { background:linear-gradient(135deg,#d35400,#e67e22); }
     .detail-header.investment  { background:linear-gradient(135deg,#1a6b8a,#148f77); }
+    .detail-header.dollar      { background:linear-gradient(135deg,#0b5345,#1d8348); }
+    .usd-note { font-size:12px; color:#666; line-height:1.45; padding:12px 16px; background:#f8fafc; border-bottom:1px solid #f0f0f0; }
+    .usd-actions { display:flex; gap:8px; margin-top:6px; justify-content:flex-end; }
+    .usd-actions button { border:none; background:#f0f2f5; color:#1a5276; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:600; cursor:pointer; font-family:'Poppins',sans-serif; }
+    .usd-actions button.del { color:#c0392b; }
     
     .detail-header .d-icon     { font-size:28px; margin-bottom:6px; }
     .detail-header .d-name     { font-size:13px; opacity:0.85; }
@@ -520,6 +526,28 @@
     </div>
   </div>
 
+  <!-- DOLLAR ACCOUNT (US$) - kept apart from the peso accounts; never part of any peso total -->
+  <div class="account-detail" id="usd-detail">
+    <div class="detail-header dollar">
+      <button class="detail-close" onclick="closeUsdDetail()">✕</button>
+      <div class="d-icon">💲</div>
+      <div class="d-name">Dollar Account (US$)</div>
+      <div class="d-balance" id="usd-balance"></div>
+      <div class="d-beginning" id="usd-asof"></div>
+    </div>
+    <div class="detail-stats">
+      <div class="detail-stat"><div class="ds-label">Received</div><div class="ds-value in" id="usd-in"></div></div>
+      <div class="detail-stat"><div class="ds-label">Exchanged to ₱</div><div class="ds-value out" id="usd-ex"></div></div>
+      <div class="detail-stat"><div class="ds-label">Other Out</div><div class="ds-value out" id="usd-out"></div></div>
+    </div>
+    <div class="usd-note">This balance is in US dollars and is <strong>not included</strong> in Total Church Funds, the cash level or any peso report.<span class="treasurer-only-financial"> Kapag pinapalitan na sa piso, i-record dito ang palitan, tapos i-record ang natanggap na piso sa Income Entry para pumasok sa mga report.</span></div>
+    <div class="detail-trans treasurer-only-financial">
+      <h5>Dollar Entries</h5>
+      <button class="modal-btn green" style="margin:0 0 12px;" onclick="openUsdModal()">➕ Add Dollar Entry</button>
+      <div id="usd-list"></div>
+    </div>
+  </div>
+
   <!-- QUICK ACTIONS -->
   <div class="quick-actions treasurer-only-financial">
     <button class="action-btn" onclick="openModal('add-modal')">
@@ -674,6 +702,41 @@
     </div>
     <button class="modal-btn red" onclick="withdrawFunds()">✅ Confirm Withdrawal</button>
     <button class="modal-cancel" onclick="closeModal('withdraw-modal')">Cancel</button>
+  </div>
+</div>
+
+<!-- DOLLAR ENTRY MODAL -->
+<div class="modal-overlay" id="usd-modal">
+  <div class="modal-box">
+    <div class="modal-handle"></div>
+    <h3 id="usd-modal-title">💲 Add Dollar Entry</h3>
+    <div class="modal-form-group">
+      <label for="usd-kind">Type</label>
+      <select id="usd-kind" onchange="updateUsdForm()">
+        <option value="received">Dollars received</option>
+        <option value="exchanged">Exchanged to pesos</option>
+        <option value="out">Other dollars out</option>
+      </select>
+    </div>
+    <div class="modal-form-group">
+      <label for="usd-date">Date</label>
+      <input type="date" id="usd-date" />
+    </div>
+    <div class="modal-form-group">
+      <label for="usd-amount">Amount (US$)</label>
+      <input type="number" id="usd-amount" placeholder="0.00" min="0" step="0.01" oninput="updateUsdForm()" />
+    </div>
+    <div class="modal-form-group" id="usd-peso-group" style="display:none;">
+      <label for="usd-peso">Pesos received (₱)</label>
+      <input type="number" id="usd-peso" placeholder="0.00" min="0" step="0.01" oninput="updateUsdForm()" />
+      <div id="usd-rate" style="font-size:12px;color:#888;margin-top:6px;"></div>
+    </div>
+    <div class="modal-form-group">
+      <label for="usd-desc">Particulars</label>
+      <input type="text" id="usd-desc" maxlength="200" placeholder="e.g. Donation for mission work" />
+    </div>
+    <button class="modal-btn green" id="usd-save-btn" onclick="saveUsdEntry()">✅ Save</button>
+    <button class="modal-cancel" onclick="closeModal('usd-modal')">Cancel</button>
   </div>
 </div>
 
@@ -844,6 +907,7 @@
     }
     canManageFinancials = profile.role === 'Treasurer';
     applyFinancialRoleAccess();
+    loadUsdEntries();
   });
 
   function applyFinancialRoleAccess() {
@@ -1603,10 +1667,144 @@ function budgetedIncomeForMonth(month) {
           <div class="acc-name">${a.name}</div>
           <div class="acc-amount">₱${fmt(a.balance)}</div>
           <div class="acc-sub">Available Balance</div>
-        </div>`).join('');
+        </div>`).join('') + usdCardHtml();
+  }
+
+  // ── DOLLAR ACCOUNT (US$) ──────────────────────────────────────────────
+  // Dollars the church holds, in the `dollarEntries` collection: { date, kind: 'received' | 'exchanged' | 'out', amount (US$),
+  // pesoAmount (exchanged only), particulars, ... }. Deliberately NOT one of ACCOUNTS: a dollar is not a peso, so it must never
+  // enter Total Church Funds, the cash level, transfers, statements or the sessionStorage copy. One-time read, re-read after a save.
+  let usdEntries = null;            // null = not loaded / not readable
+  let usdOpen = false;
+  let usdEditing = null;
+  const usdCents = v => Math.round((parseFloat(v) || 0) * 100);
+  const usdFmt = cents => `${cents < 0 ? '-' : ''}US$${(Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const USD_KINDS = { received: 'Dollars received', exchanged: 'Exchanged to pesos', out: 'Other dollars out' };
+
+  async function loadUsdEntries() {
+    try {
+      const snap = await db.collection('dollarEntries').get();
+      usdEntries = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    } catch (e) { console.warn('Dollar entries unavailable', e && e.message); usdEntries = null; }
+    renderAccounts();
+    renderUsdDetail();
+  }
+  function usdTotals(list) {
+    const t = { received: 0, exchanged: 0, out: 0 };
+    (list || []).forEach(e => { if (e.kind in t) t[e.kind] += usdCents(e.amount); });
+    return { ...t, balance: t.received - t.exchanged - t.out };
+  }
+  // The Treasurer always sees the card (to add the first entry); the others only once there is something to show.
+  const usdVisible = () => !!usdEntries && (canManageFinancials || usdEntries.length > 0);
+  function usdCardHtml() {
+    if (!usdVisible()) return '';
+    return `
+        <div class="account-card dollar ${usdOpen ? ' selected' : ''}" onclick="selectUsdAccount()">
+          <div class="acc-icon">💲</div>
+          <div class="acc-name">Dollar Account (US$)</div>
+          <div class="acc-amount">${usdFmt(usdTotals(usdEntries).balance)}</div>
+          <div class="acc-sub">Not in the peso total</div>
+        </div>`;
+  }
+  function selectUsdAccount() {
+    closeDetail();
+    usdOpen = true;
+    renderAccounts();
+    renderUsdDetail();
+    document.getElementById('usd-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function closeUsdDetail() {
+    usdOpen = false;
+    renderUsdDetail();
+    renderAccounts();
+  }
+  function renderUsdDetail() {
+    const panel = document.getElementById('usd-detail');
+    const show = usdOpen && usdVisible();
+    panel.classList.toggle('show', show);
+    if (!show) return;
+    const t = usdTotals(usdEntries);
+    document.getElementById('usd-balance').textContent = usdFmt(t.balance);
+    document.getElementById('usd-asof').textContent = 'As of ' + new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' });
+    document.getElementById('usd-in').textContent = usdFmt(t.received);
+    document.getElementById('usd-ex').textContent = usdFmt(t.exchanged);
+    document.getElementById('usd-out').textContent = usdFmt(t.out);
+    if (!canManageFinancials) return;
+    document.getElementById('usd-list').innerHTML = usdEntries.length ? usdEntries.map(e => {
+      const isIn = e.kind === 'received', c = usdCents(e.amount), peso = parseFloat(e.pesoAmount) || 0;
+      const sub = [e.date, USD_KINDS[e.kind], e.kind === 'exchanged' && peso ? `₱${fmt(peso)} at ₱${fmt(peso / (c / 100))} per US$1` : ''].filter(Boolean).join(' · ');
+      return `<div class="trans-item"><div class="trans-icon ${isIn ? 'income' : 'expense'}">${isIn ? '💲' : e.kind === 'exchanged' ? '🔄' : '➖'}</div>
+        <div class="trans-details"><div class="trans-name">${escapeHtml(e.particulars || USD_KINDS[e.kind] || '')}</div><div class="trans-sub">${escapeHtml(sub)}</div></div>
+        <div class="trans-right"><div class="trans-amount ${isIn ? 'income' : 'expense'}">${isIn ? '+' : '-'}${usdFmt(c)}</div>
+          <div class="usd-actions"><button onclick="openUsdModal(${escapeHtml(JSON.stringify(e.id))})">Edit</button><button class="del" onclick="deleteUsdEntry(${escapeHtml(JSON.stringify(e.id))})">Delete</button></div></div></div>`;
+    }).join('') : '<div class="empty-trans">Wala pang dollar entry.</div>';
+  }
+  function openUsdModal(id) {
+    usdEditing = id ? usdEntries.find(e => e.id === id) || null : null;
+    const e = usdEditing || {};
+    document.getElementById('usd-modal-title').textContent = usdEditing ? '💲 Edit Dollar Entry' : '💲 Add Dollar Entry';
+    document.getElementById('usd-kind').value = e.kind || 'received';
+    document.getElementById('usd-date').value = e.date || formatDateKey(new Date());
+    document.getElementById('usd-date').max = formatDateKey(new Date());
+    document.getElementById('usd-amount').value = e.amount || '';
+    document.getElementById('usd-peso').value = e.pesoAmount || '';
+    document.getElementById('usd-desc').value = e.particulars || '';
+    updateUsdForm();
+    openModal('usd-modal');
+  }
+  function updateUsdForm() {
+    const ex = document.getElementById('usd-kind').value === 'exchanged';
+    document.getElementById('usd-peso-group').style.display = ex ? '' : 'none';
+    const usd = parseFloat(document.getElementById('usd-amount').value) || 0, peso = parseFloat(document.getElementById('usd-peso').value) || 0;
+    document.getElementById('usd-rate').textContent = ex && usd > 0 && peso > 0 ? `Rate: ₱${fmt(peso / usd)} per US$1` : '';
+  }
+  async function writeUsdAuditLog(action, docId, before, after, summary) {
+    const user = firebase.auth().currentUser;
+    try {
+      await db.collection('auditLogs').add({ action, collection: 'dollarEntries', docId, summary, before: before || null, after: after || null,
+        actorUid: user ? user.uid : '', actorEmail: user ? user.email : '', actorName: activeUserProfile ? activeUserProfile.name : '',
+        actorRole: activeUserProfile ? activeUserProfile.role : '', createdAt: new Date().toISOString() });
+    } catch (e) { console.warn('Dollar entry audit log failed', e && e.message); }
+  }
+  async function saveUsdEntry() {
+    if (!canManageFinancials || !usdEntries) return;
+    const kind = document.getElementById('usd-kind').value, date = document.getElementById('usd-date').value;
+    const cents = usdCents(document.getElementById('usd-amount').value), pesoC = usdCents(document.getElementById('usd-peso').value);
+    const particulars = document.getElementById('usd-desc').value.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!date || date > formatDateKey(new Date())) { showToast('Maglagay ng tamang petsa (hindi lampas ngayon).'); return; }
+    if (cents <= 0) { showToast('Maglagay ng tamang halaga sa US$.'); return; }
+    if (kind === 'exchanged' && pesoC <= 0) { showToast('Ilagay kung magkano ang natanggap na piso.'); return; }
+    if (!particulars) { showToast('Ilagay ang particulars.'); return; }
+    const old = usdEditing, now = new Date().toISOString(), user = firebase.auth().currentUser;
+    const entry = { date, kind, amount: cents / 100, pesoAmount: kind === 'exchanged' ? pesoC / 100 : null, particulars };
+    if (usdTotals(usdEntries.filter(e => !old || e.id !== old.id).concat(entry)).balance < 0) { showToast('Kulang ang dollar balance para dito.'); return; }
+    const btn = document.getElementById('usd-save-btn'); btn.disabled = true;
+    try {
+      const ref = old ? db.collection('dollarEntries').doc(old.id) : db.collection('dollarEntries').doc();
+      if (old) await ref.update({ ...entry, updatedAt: now, updatedBy: user ? user.uid : '' });
+      else await ref.set({ ...entry, createdAt: now, createdBy: user ? user.uid : '' });
+      await writeUsdAuditLog(old ? 'dollar_entry_updated' : 'dollar_entry_created', ref.id, old, entry, `${old ? 'Updated' : 'Added'} dollar entry: ${USD_KINDS[kind]} ${usdFmt(cents)} - ${particulars}`);
+      closeModal('usd-modal');
+      showToast(kind === 'exchanged' && !old ? 'Saved. I-record din ang piso sa Income Entry.' : 'Dollar entry saved.');
+      await loadUsdEntries();
+    } catch (e) { console.error(e); showToast('Could not save. Please try again.'); }
+    btn.disabled = false;
+  }
+  async function deleteUsdEntry(id) {
+    const e = canManageFinancials && usdEntries && usdEntries.find(x => x.id === id); if (!e) return;
+    if (usdTotals(usdEntries.filter(x => x.id !== id)).balance < 0) { showToast('Hindi mabubura: magiging negative ang dollar balance.'); return; }
+    if (!confirm(`Burahin ang dollar entry na ito?\n\n${e.date} · ${USD_KINDS[e.kind]} · ${usdFmt(usdCents(e.amount))}\n${e.particulars || ''}`)) return;
+    try {
+      await db.collection('dollarEntries').doc(id).delete();
+      await writeUsdAuditLog('dollar_entry_deleted', id, e, null, `Deleted dollar entry: ${USD_KINDS[e.kind]} ${usdFmt(usdCents(e.amount))} - ${e.particulars || ''}`);
+      showToast('Dollar entry deleted.');
+      await loadUsdEntries();
+    } catch (err) { console.error(err); showToast('Could not delete. Please try again.'); }
   }
 
   function selectAccount(id) {
+    if (usdOpen) { usdOpen = false; renderUsdDetail(); }
     selectedAccountId = id;
     renderAccounts();
     renderAccountDetail(id);
@@ -2179,6 +2377,15 @@ function openBeginModal() {
         return `<tr><td>${escapeHtml(a.name)}</td><td>₱${fmt(a.beginning)}</td><td>₱${fmt(totalIn)}</td><td>₱${fmt(totalOut)}</td><td><strong>₱${fmt(a.balance)}</strong></td></tr>`;
       }).join('');
 
+      const usd = usdTotals(usdEntries);
+      const usdSection = usdEntries && usdEntries.length ? `
+        <div class="section-title">Dollar Account (US$)</div>
+        <table>
+          <tr><th>Received</th><th>Exchanged to Pesos</th><th>Other Out</th><th>Balance</th></tr>
+          <tr><td>${usdFmt(usd.received)}</td><td>${usdFmt(usd.exchanged)}</td><td>${usdFmt(usd.out)}</td><td><strong>${usdFmt(usd.balance)}</strong></td></tr>
+        </table>
+        <div class="muted">Held in US dollars. Not included in Total Church Funds or in any peso amount above.</div>` : '';
+
       const bodyHtml = `
         <div class="section-title">Totals</div>
         <table>
@@ -2210,6 +2417,7 @@ function openBeginModal() {
           <tr><th>Account</th><th>Beginning</th><th>Total In</th><th>Total Out</th><th>Balance</th></tr>
           ${accRows}
         </table>
+        ${usdSection}
         <p class="muted">Individual transaction detail is not included in this snapshot.</p>
       `;
 
