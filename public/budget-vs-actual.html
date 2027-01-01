@@ -275,7 +275,10 @@
       #cash-budget-start-input, .tab-content input:not([type=checkbox]):not([type=radio]) { font-size: 16px !important; min-height: 40px; }
       .cat-modal-content { width: 94%; max-width: 100vw; padding: 16px; max-height: 92vh; overflow-y: auto; }
       .wizard-modal-overlay { padding: 0; }
-      .wizard-modal-content { max-width: 100vw; max-height: 100vh; border-radius: 0; }
+      /* The whole wizard scrolls on a phone: a fixed toolbar and footer left almost no room for the tables. */
+      .wizard-modal-content { max-width: 100vw; max-height: 100vh; border-radius: 0; overflow-y: auto; }
+      .wizard-header, .wizard-toolbar, .wiz-footer { flex-shrink: 0; }
+      .wizard-body { flex: none; overflow: visible; }
       .wizard-header { padding: 12px 14px; border-radius: 0; }
       .wizard-header h2 { font-size: 16px; }
       .wizard-toolbar { padding: 10px 14px; gap: 10px; }
@@ -538,6 +541,17 @@
         <label for="wz-infl">Inflation (%):</label>
         <input type="number" id="wz-infl" value="5" step="0.1" style="width: 70px;">
       </div>
+      <div>
+        <label for="wz-round" title="Ang computed amount (may butal) ay makikita pa rin; ang rounded ang gagamitin sa budget.">Round off to:</label>
+        <select id="wz-round">
+          <option value="1">₱1 (no rounding)</option>
+          <option value="10">nearest ₱10</option>
+          <option value="50">nearest ₱50</option>
+          <option value="100" selected>nearest ₱100</option>
+          <option value="500">nearest ₱500</option>
+          <option value="1000">nearest ₱1,000</option>
+        </select>
+      </div>
       <div id="wz-cur-wrap" style="display:none;">
         <label for="wz-cutoff"><span id="wz-cur-year">This year</span> actual through:</label>
         <select id="wz-cutoff"></select>
@@ -562,6 +576,7 @@
       <div class="wizard-tabs">
         <button type="button" class="wiz-btn active" data-wz-tab="income">💰 Income</button>
         <button type="button" class="wiz-btn" data-wz-tab="expense">🧾 Expense</button>
+        <button type="button" class="wiz-btn" data-wz-tab="basis">🧮 Basis ng bawat amount</button>
         <button type="button" class="wiz-btn" data-wz-tab="misc">🔎 Miscellaneous review <span id="wz-misc-count" class="wz-count"></span></button>
         <button type="button" class="wiz-btn" data-wz-tab="cash">📈 Cash forecast</button>
         <button type="button" class="wiz-btn" data-wz-tab="desc">📘 Line descriptions</button>
@@ -571,6 +586,7 @@
       <div id="wz-basis-note" class="wz-note"></div>
       <div id="wz-pane-income" class="wz-pane"></div>
       <div id="wz-pane-expense" class="wz-pane" style="display:none;"></div>
+      <div id="wz-pane-basis" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-misc" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-cash" class="wz-pane" style="display:none;"></div>
       <div id="wz-pane-desc" class="wz-pane" style="display:none;"></div>
@@ -627,6 +643,8 @@
   .wz-manual-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; align-items: center; margin-bottom: 10px; }
   .wz-doc-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #555; margin-right: auto; }
   .wz-toolbar-lite { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 12px; }
+  .wz-t td.wz-wrap { white-space: normal; min-width: 210px; font-size: 12px; line-height: 1.4; }
+  .wz-t td.wz-need textarea { border-color: #e67e22; background: #fef5e7; }
   .wz-doc-btn { background: #fff; color: #8B0000; border: 1px solid #8B0000 !important; }
   .wz-draft-btn { background: #fff; color: #1a5276; border: 1px solid #1a5276 !important; }
   @media (max-width: 700px) { .wz-status { margin-left: 0; width: 100%; } }
@@ -3001,10 +3019,10 @@
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   const METHODS = [
-    { id: 'avg_inf', label: 'Average + inflation' },
+    { id: 'avg_inf', label: 'Average (arithmetic mean) + inflation' },
     { id: 'cagr', label: 'Growth % - geometric mean (CAGR)' },
-    { id: 'amean', label: 'Growth % - arithmetic mean' },
-    { id: 'avg', label: 'Average (no inflation)' },
+    { id: 'amean', label: 'Growth % - arithmetic mean of yearly changes' },
+    { id: 'avg', label: 'Average (arithmetic mean), no inflation' },
     { id: 'last_inf', label: 'Last year + inflation' },
     { id: 'last', label: 'Last year (as is)' },
     { id: 'trend', label: 'Trend (straight line)' },
@@ -3057,9 +3075,11 @@
   let fcState = { mode: 'last', opening: null, target: null, fund: Array(12).fill(0) };   // Cash forecast tab (target = wanted ending balance on Dec 31; null = same as the beginning balance) (what-if fundraising is never part of the budget)
   let histMonAll = {};               // year -> historicalMonthly docs (read on demand for the Cash forecast); [] = none
 
+  const ROUNDS = [1, 10, 50, 100, 500, 1000];
   const settings = () => ({
     basis: parseInt($('wz-basis').value, 10) || 3,
     infl: parseFloat($('wz-infl').value),
+    roundTo: ROUNDS.includes(Number($('wz-round').value)) ? Number($('wz-round').value) : 100,
     cutoff: $('wz-cutoff').value === 'today' ? 'today' : (parseInt($('wz-cutoff').value, 10) || 0),
     curMode: $('wz-curmode').value || 'est'
   });
@@ -3282,7 +3302,7 @@
     const ch = []; for (let i = 1; i < vals.length; i++) if (vals[i - 1] > 0) ch.push(vals[i] / vals[i - 1] - 1);
     if (ch.length) arith = ch.reduce((s2, v) => s2 + v, 0) / ch.length;
     const cur = Number((prevBudget[side] || {})[key]) || 0;
-    return { vals, avg, last, max, trend, cur, geo, arith, hasData: vals.some(v => v) };
+    return { vals, avg, last, max, trend, cur, geo, arith, pos, hasData: vals.some(v => v) };
   }
   function defaultMethod(side, key) {
     const c = calc(side, key);
@@ -3291,22 +3311,33 @@
   function stateOf(side, key) {
     return lineState[side][key] || (lineState[side][key] = { method: defaultMethod(side, key), infl: null, amount: null, note: '', confirm: false });
   }
-  function proposed(side, key) {
+  // The amount exactly as the method computes it, centavos included ("butal"). The budget uses roundOff() of this.
+  function computed(side, key) {
     const st = stateOf(side, key); const c = calc(side, key); const f = 1 + inflOf(st) / 100;
     switch (st.method) {
-      case 'avg': return Math.round(c.avg);
-      case 'last': return Math.round(c.last);
-      case 'last_inf': return Math.round(c.last * f);
-      case 'trend': return Math.round(c.trend);
-      case 'budget_inf': return Math.round(c.cur * f);
-      case 'max': return Math.round(c.max);
-      case 'fixed': return Math.round(c.cur);
-      case 'cagr': return Math.round(c.last * (1 + (c.geo === null ? 0 : c.geo)));
-      case 'amean': return Math.round(c.last * (1 + (c.arith === null ? 0 : c.arith)));
-      case 'manual': return Math.round(Number(st.amount) || 0);
-      default: return Math.round(c.avg * f);
+      case 'avg': return c.avg;
+      case 'last': return c.last;
+      case 'last_inf': return c.last * f;
+      case 'trend': return c.trend;
+      case 'budget_inf': return c.cur * f;
+      case 'max': return c.max;
+      case 'fixed': return c.cur;
+      case 'cagr': return c.last * (1 + (c.geo === null ? 0 : c.geo));
+      case 'amean': return c.last * (1 + (c.arith === null ? 0 : c.arith));
+      case 'manual': return Number(st.amount) || 0;
+      default: return c.avg * f;
     }
   }
+  // Nearest ₱100 (or what the toolbar says). An amount smaller than the step uses the next smaller step, so a small line is
+  // never rounded down to zero. Typed (Manual) and agreed (Fixed) amounts are not rounded off, only to the whole peso.
+  function roundOff(v, step) {
+    let st = step;
+    while (st > 1 && Math.abs(v) < st) st = ROUNDS[ROUNDS.indexOf(st) - 1];
+    return Math.round(Math.round(v * 100) / 100 / st) * st;
+  }
+  const NO_ROUND = new Set(['manual', 'fixed']);
+  function proposed(side, key) { return roundOff(computed(side, key), NO_ROUND.has(stateOf(side, key).method) ? 1 : settings().roundTo); }
+  const peso2 = n => (n < 0 ? '-' : '') + '₱' + Math.abs(Number(n) || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const yearHead = (yi, actualOnly) => `${yi.y}<span class="wz-src">${yi.source === 'live' ? 'GraceBooks' : 'historical'}${yi.isCurrent && yi.partial ? ' · ' + esc(curLabel(yi, actualOnly)) : (yi.partial ? ` · ${yi.months} mo` : '')}</span>`;
   const deltaHtml = (p, base) => {
     if (!base) return p ? '<span class="wz-muted">new</span>' : '';
@@ -3339,7 +3370,7 @@
         <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
         <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
         <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
-        <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}"></td>
+        <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}">${Math.abs(computed(side, key) - p) >= 0.005 ? `<div class="wz-muted" title="Computed amount before rounding off">computed ${peso2(computed(side, key))}</div>` : ''}</td>
         <td class="n">${deltaHtml(p, c.cur)}</td>
         <td><input type="text" class="wz-text" data-f="note" maxlength="300" value="${esc(st.note || '')}" placeholder="Basis / dahilan"><label class="wz-chk"><input type="checkbox" data-f="confirm"${st.confirm ? ' checked' : ''}> For confirmation (District / Annual Conference)</label></td></tr>`;
     });
@@ -3880,7 +3911,7 @@
     const el = $('wz-basis-note');
     if (!years.length) { el.className = 'wz-note warn'; el.innerHTML = `No recorded years before ${year} yet - choose "Current budget + inflation" or "Manual".`; return; }
     el.className = 'wz-note';
-    el.innerHTML = `Basis for ${year}: <strong>${esc(parts.join(', '))}</strong>. Historical years are all funds as in the old statements (pass-through left out); GraceBooks years are this page's figures (Building Fund and transfers left out). Each line can use its own method and inflation - blank inflation uses the toolbar's ${esc(inflOf({}))}%.${curNote()}`;
+    el.innerHTML = `Basis for ${year}: <strong>${esc(parts.join(', '))}</strong>. Historical years are all funds as in the old statements (pass-through left out); GraceBooks years are this page's figures (Building Fund and transfers left out). Each line can use its own method and inflation - blank inflation uses the toolbar's ${esc(inflOf({}))}%. ${settings().roundTo > 1 ? `Computed amounts are rounded off to the nearest ${peso(settings().roundTo)} (Manual and Fixed amounts are not).` : 'Amounts are rounded to the whole peso only.'}${curNote()}`;
   }
 
   // What the in-progress year's figure is made of, and where the estimate comes from.
@@ -3895,9 +3926,10 @@
   }
 
   function renderActive() {
-    ['income', 'expense', 'misc', 'cash', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).style.display = t === activeTab ? '' : 'none'; });
+    ['income', 'expense', 'basis', 'misc', 'cash', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).style.display = t === activeTab ? '' : 'none'; });
     document.querySelectorAll('#wizardModal [data-wz-tab]').forEach(b => b.classList.toggle('active', b.dataset.wzTab === activeTab));
     if (activeTab === 'income' || activeTab === 'expense') renderLines(activeTab);
+    else if (activeTab === 'basis') renderBasis();
     else if (activeTab === 'misc') renderMisc();
     else if (activeTab === 'map') renderMap();
     else if (activeTab === 'desc') renderDesc();
@@ -3917,7 +3949,7 @@
     const groupOpts = side => [...new Set(lines(side).map(mainOf))].map(m => `<option value="group|${side}|${esc(m)}">${side === 'income' ? 'Income' : 'Expense'}: ${esc(m)}</option>`).join('');
     $('wz-bulk-scope').innerHTML = `<option value="all">All lines</option><option value="side|income">All income lines</option><option value="side|expense">All expense lines</option>${groupOpts('income')}${groupOpts('expense')}`;
     $('wizardModal').classList.add('active');
-    ['income', 'expense', 'misc', 'cash', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
+    ['income', 'expense', 'basis', 'misc', 'cash', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
     $('wz-basis-note').className = 'wz-note'; $('wz-basis-note').textContent = 'Loading past records…';
     $('wz-status').textContent = '';
     const histP = db.collection('historicalAnnual').get().then(s => { histOk = true; const o = {}; s.docs.forEach(d => { const x = d.data(); if (Number(x.year)) o[Number(x.year)] = x; }); return o; })
@@ -3941,7 +3973,11 @@
     savedMap = { income: {}, expense: {} };
     ((map && map.items) || []).forEach(i => { if (i && SIDES.includes(i.side) && i.histKey) savedMap[i.side][i.histKey] = i.target; });
     lineState = { income: {}, expense: {} }; miscState = {}; draftMeta = null; manualLines = []; fcState = { mode: 'last', opening: null, target: null, fund: Array(12).fill(0) }; histMonAll = {};
+    $('wz-round').value = '100';
     if (draft) {
+      // A budget finalized before rounding existed keeps its whole-peso amounts, so the wizard still matches it.
+      if (ROUNDS.includes(Number(draft.roundTo))) $('wz-round').value = String(draft.roundTo);
+      else if (draft.finalizedAt) $('wz-round').value = '1';
       if (draft.basisYears) $('wz-basis').value = String(draft.basisYears);
       if (Number.isFinite(Number(draft.inflation))) $('wz-infl').value = String(draft.inflation);
       if (['est', 'ann', 'none'].includes(draft.curMode)) $('wz-curmode').value = draft.curMode;
@@ -3977,7 +4013,7 @@
       return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
     });
     const manualOut = manualLines.filter(m => m.name).map(m => ({ id: m.id, side: m.side, main: m.main || '', name: m.name, amount: Math.round(Number(m.amount) || 0), note: String(m.note || '').slice(0, 300), desc: String(m.desc || '').slice(0, 500), confirm: !!m.confirm }));
-    return { year, basisYears: settings().basis, manual: manualOut, cash: { mode: fcState.mode, opening: fcState.opening === null ? null : Math.round(Number(fcState.opening) || 0), target: fcState.target === null ? null : Math.round(Number(fcState.target) || 0), fund: fcState.fund.map(v => Math.round(Number(v) || 0)) }, inflation: Number.isFinite(settings().infl) ? settings().infl : 0,
+    return { year, basisYears: settings().basis, manual: manualOut, cash: { mode: fcState.mode, opening: fcState.opening === null ? null : Math.round(Number(fcState.opening) || 0), target: fcState.target === null ? null : Math.round(Number(fcState.target) || 0), fund: fcState.fund.map(v => Math.round(Number(v) || 0)) }, inflation: Number.isFinite(settings().infl) ? settings().infl : 0, roundTo: settings().roundTo,
       curYear: new Date().getFullYear(), curCutoff: settings().cutoff, curMode: settings().curMode,
       lines: linesOut, misc: miscOut, updatedAt: new Date().toISOString(), updatedBy: { uid: user ? user.uid : '', name: activeUserProfile.name || '' }, ...(extra || {}) };
   }
@@ -4051,13 +4087,15 @@
   const descSuggest = (side, key) => Object.values(lineLabels[side][key] || {}).sort((a, b) => b.n - a.n || b.amt - a.amt).slice(0, 6);
   function renderDesc() {
     const pane = $('wz-pane-desc');
-    let html = `<div class="wz-note">Isulat kung anong gastos o kita ang <strong>sakop</strong> ng bawat budget line (hal. "Electricity - Meralco bill ng church at parsonage"). Ang hindi pasok sa description ay dapat i-record bilang <strong>Miscellaneous (Unbudgeted)</strong>. Ang "From records" ay ang mga madalas na particulars ng mga entry na naka-record na sa linyang iyon - pindutin ang <strong>Use</strong> para gawing simula ng description. Nase-save ito kasama ng Save draft at kasama sa proposal para sa Finance Committee.</div>`;
+    let html = `<div class="wz-note">Isulat kung anong gastos o kita ang <strong>sakop</strong> ng bawat budget line (hal. "Electricity - Meralco bill ng church at parsonage"). Ang hindi pasok sa description ay dapat i-record bilang <strong>Miscellaneous (Unbudgeted)</strong>. Pindutin ang <strong>✍️ Formal</strong> para gumawa ng pormal na description base sa pangalan ng linya - basahin at itama muna bago i-save. Ang "From records" ay ang mga madalas na particulars ng mga entry na naka-record na sa linyang iyon - pindutin ang <strong>Use</strong> para idagdag sila sa description. Nase-save ito kasama ng Save draft at kasama sa proposal para sa Finance Committee.</div>
+      <div class="wz-toolbar-lite"><button type="button" class="smart-btn" data-wz="formalblank">✍️ Gumawa ng formal description sa lahat ng blangko</button>
+        <button type="button" class="smart-btn" data-wz="formalall">✍️ Palitan lahat ng formal description</button></div>`;
     SIDES.forEach(side => {
       const ls = lines(side); if (!ls.length) return;
       html += `<h4 style="color:${side === 'income' ? '#1e8449' : '#c0392b'}; margin: 6px 0 8px;">${side === 'income' ? '💰 Income lines' : '🧾 Expense lines'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th style="min-width:280px;">Description - sakop ng linyang ito</th><th>From records</th></tr></thead><tbody>`;
       ls.forEach(key => {
         const sug = descSuggest(side, key);
-        html += `<tr data-side="${side}" data-key="${esc(key)}"><td><strong>${esc(key)}</strong></td><td><textarea class="wz-text" rows="2" maxlength="500" data-f="desc" placeholder="Hal. kasama: ...; hindi kasama: ...">${esc(descState[side][key] || '')}</textarea></td>
+        html += `<tr data-side="${side}" data-key="${esc(key)}"><td><strong>${esc(key)}</strong></td><td><textarea class="wz-text" rows="2" maxlength="500" data-f="desc" placeholder="${esc(formalDesc(side, key))}">${esc(descState[side][key] || '')}</textarea><br><button type="button" class="smart-btn" data-wz="formaldesc">✍️ Formal</button></td>
           <td>${sug.length ? `<span class="wz-muted">${sug.map(x => `${esc(x.label)} (${x.n})`).join(', ')}</span><br><button type="button" class="smart-btn" data-wz="usedesc">Use</button>` : '<span class="wz-muted">–</span>'}</td></tr>`;
       });
       html += '</tbody></table></div>';
@@ -4103,12 +4141,12 @@
       case 'avg': return `Average of the last ${n} year${n === 1 ? '' : 's'}`;
       case 'cagr': return `Grows at its usual yearly rate (about ${pct(c.geo)} a year)`;
       case 'amean': return `Grows at its average yearly change (about ${pct(c.arith)} a year)`;
-      case 'last_inf': return `This year's amount plus ${f}%`;
-      case 'last': return `Same as this year's amount`;
+      case 'last_inf': return `The ${years.length ? years[years.length - 1].y : prevYear} amount plus ${f}%`;
+      case 'last': return `Same as the ${years.length ? years[years.length - 1].y : prevYear} amount`;
       case 'trend': return 'Follows the direction of the past years';
-      case 'budget_inf': return `This year's budget plus ${f}%`;
+      case 'budget_inf': return `The ${prevYear} budget plus ${f}%`;
       case 'max': return 'The highest amount of the past years';
-      case 'fixed': return `Same as this year's budget`;
+      case 'fixed': return `Same as the ${prevYear} budget`;
       case 'manual': return 'Amount set by the Treasurer';
       default: return '';
     }
@@ -4411,7 +4449,8 @@
       <li><b>Average + inflation:</b> the average of the past years, plus a percentage for expected price increases (default ${esc(inflOf({}))}%).</li>
       <li><b>Growth (geometric / CAGR):</b> the steady yearly growth rate that takes the first year's amount to the last year's amount. Good for giving that grows steadily, like tithes.</li>
       <li><b>Growth (arithmetic mean):</b> the simple average of each year's % change. Close to the geometric rate when growth is steady; higher when some years jumped.</li>
-      <li><b>Fixed:</b> the same as this year's budget (e.g. salaries already agreed).</li>
+      <li><b>Fixed:</b> the same as the ${prevYear} budget (e.g. salaries already agreed).</li>
+      ${settings().roundTo > 1 ? `<li><b>Rounding off:</b> computed amounts are rounded to the nearest ${peso(settings().roundTo)} (a smaller step for very small lines). Amounts typed by the Treasurer and fixed amounts are not rounded.</li>` : ''}
       <li><b>Fundraising needed:</b> target ending balance minus (beginning balance + regular giving - planned spending), rounded up to the nearest ₱1,000. The target defaults to the beginning balance, so the year does not use up the money we start with. The month-by-month page places it before the months when money would run out; if money runs out early even though the year balances, a little more is needed early (it comes back later in the year).</li>
       <li><b>Unbudgeted items:</b> "likely again" means it happened last year and in at least 2 of the last 3 years (or in 3 or more months last year). This only uses the item's own record; the Treasurer makes the final call.</li></ul></div>`;
 
@@ -4481,6 +4520,279 @@
     } catch (e) { console.error(e); alert('Could not save the proposal to the Report Archive. Please try again.'); }
   }
 
+  // ── Budget basis sheet (owner request): ONE sheet that shows, per line, last year's budget and actual, the average, how
+  //    the amount was computed, why that figure was chosen, the computed amount (with centavos) and the rounded budget. ──
+  // Landscape paper sizes for the printed sheet: [css size, printable width, printable height] in px with 10mm margins.
+  const PAPERS = { a4: { label: 'A4', size: 'A4 landscape', w: 1046, h: 718 }, long: { label: 'Long (8.5 x 13)', size: '13in 8.5in', w: 1172, h: 740 }, a3: { label: 'A3', size: 'A3 landscape', w: 1511, h: 1046 } };
+  let bsPaper = 'a4';
+  const basisSpan = () => !years.length ? '' : (years.length === 1 ? String(years[0].y) : `${years[0].y}-${years[years.length - 1].y}`);
+  const num = v => (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+  const factor = r => `× ${(1 + r).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
+  function howComputed(side, key) {
+    const st = stateOf(side, key), c = calc(side, key), f = inflOf(st), n = years.length, ly = n ? years[n - 1].y : prevYear;
+    const mean = n > 1 ? `(${c.vals.map(num).join(' + ')}) ÷ ${n}` : num(c.avg);
+    const plus = f ? ` ${factor(f / 100)}` : '';
+    switch (st.method) {
+      case 'avg': return { name: `Average (arithmetic mean) ${basisSpan()}`, formula: mean };
+      case 'avg_inf': return { name: `Average (arithmetic mean) ${basisSpan()} + ${f}%`, formula: mean + plus };
+      case 'cagr': {
+        if (c.geo === null) return { name: 'Geometric growth (no rate available)', formula: `${ly} amount ${num(c.last)}` };
+        const a = c.pos[0], z = c.pos[c.pos.length - 1];
+        return { name: `Geometric growth, ${pct(c.geo)} a year`, formula: `rate = (${num(z.v)} ÷ ${num(a.v)})^(1/${z.y - a.y}) − 1; ${num(c.last)} ${factor(c.geo)}` };
+      }
+      case 'amean': return c.arith === null ? { name: 'Average growth (no rate available)', formula: `${ly} amount ${num(c.last)}` }
+        : { name: `Arithmetic mean of yearly growth, ${pct(c.arith)} a year`, formula: `${num(c.last)} ${factor(c.arith)}` };
+      case 'last': return { name: `Same as the ${ly} actual`, formula: num(c.last) };
+      case 'last_inf': return { name: `${ly} actual + ${f}%`, formula: num(c.last) + plus };
+      case 'trend': return { name: `Straight-line trend, ${basisSpan()}`, formula: `line through ${c.vals.map(num).join(', ')}, extended to ${year}` };
+      case 'budget_inf': return { name: `${prevYear} budget + ${f}%`, formula: num(c.cur) + plus };
+      case 'max': return { name: `Highest year, ${basisSpan()}`, formula: `highest of ${c.vals.map(num).join(', ')}` };
+      case 'fixed': return { name: `Same as the ${prevYear} budget`, formula: num(c.cur) };
+      case 'manual': return { name: 'Amount set by the Treasurer', formula: c.hasData ? `for comparison, average ${basisSpan()} is ${num(c.avg)}` : 'no past record' };
+      default: return { name: '', formula: '' };
+    }
+  }
+  // A reason drawn only from the line's own figures. The Treasurer's own note always replaces it.
+  // Kept short so the sheet fits one page; the added % is explained once, in the sheet's footnote.
+  function autoReason(side, key) {
+    const st = stateOf(side, key), c = calc(side, key), n = years.length, ly = n ? years[n - 1].y : prevYear;
+    const lo = c.vals.length ? Math.min(...c.vals) : 0;
+    const gone = years.filter((yi, i) => !c.vals[i]).map(yi => yi.y);
+    const zero = gone.length && c.hasData ? ` No record in ${gone.join(', ')} (counted as zero).` : '';
+    switch (st.method) {
+      case 'avg': case 'avg_inf':
+        if (!c.hasData) return 'No past record for this line.';
+        if (n < 2) return `Only the ${ly} record is used.`;
+        return ((c.max - lo) > Math.abs(c.avg) * 0.25
+          ? `Varies each year (${peso(lo)} to ${peso(c.max)}), so the average is the fair estimate.`
+          : 'Amounts are close each year, so the average shows a normal year.') + zero;
+      case 'cagr': case 'amean': {
+        const r = st.method === 'cagr' ? c.geo : c.arith;
+        if (r === null) return `No growth rate can be computed, so the ${ly} amount is kept.`;
+        return Math.abs(r) < 0.005 ? `Almost the same every year, so the ${ly} level continues.`
+          : `${r > 0 ? 'Growing' : 'Going down'} about ${Math.abs(r * 100).toFixed(1)}% a year; the same pace is expected in ${year}.`;
+      }
+      case 'last': return `${ly} is the latest record and is expected to stay the same.`;
+      case 'last_inf': return `${ly} is the latest and most current record.`;
+      case 'trend': return 'The direction of the past years is expected to continue.';
+      case 'budget_inf': return `${c.hasData ? '' : 'No past actual yet, so the'}${c.hasData ? 'The' : ''} ${prevYear} budget is the starting point.`;
+      case 'max': return 'Set to cover a year as high as the highest on record.';
+      case 'fixed': return `Expected to stay the same as the ${prevYear} budget.`;
+      default: return '';
+    }
+  }
+  function basisData() {
+    const { res, newKeys } = buildProposal(); const adds = additions().filter(a => a.key);
+    const out = {};
+    SIDES.forEach(side => {
+      const rows = lines(side).concat(newKeys[side]).map(k => {
+        const isNew = newKeys[side].includes(k), more = adds.filter(a => a.it.side === side && a.key === k), addAmt = more.reduce((t, a) => t + a.amt, 0);
+        const addTxt = more.map(a => `${a.it.label} ${peso(a.amt)}`).join(', ');
+        const final = res[side][k] || 0, main = k.includes(' - ') ? mainOf(k) : '', label = main ? k.slice(main.length + 3) : k;
+        if (isNew) {
+          const st = newSt(side, k) || {}; const miscNote = more.map(a => (miscState[a.it.id] || {}).note).filter(Boolean).join('; ');
+          return { side, key: k, main, label, isNew, budget: 0, actual: 0, avg: null, geo: null, method: '', computed: final, final,
+            how: { name: isManualKey(side, k) ? 'New line, amount set by the Treasurer' : 'New line from past unbudgeted items', formula: addTxt }, why: st.note || miscNote || (isManualKey(side, k) ? '' : 'Received or spent outside the budget in past years and expected to happen again.'), auto: '' };
+        }
+        const c = calc(side, k), st = stateOf(side, k), r = priorBva(side, k), how = howComputed(side, k), auto = autoReason(side, k);
+        if (addTxt) how.formula += `; plus ${addTxt} (from past unbudgeted items)`;
+        return { side, key: k, main, label, isNew, budget: r.budget, actual: r.actual || 0, avg: years.length ? c.avg : null, geo: c.geo === null ? null : c.last * (1 + c.geo), method: st.method, computed: computed(side, k) + addAmt, final, how, why: String(st.note || '').trim(), auto };
+      });
+      const sum = f => rows.reduce((t, r) => t + (Number(r[f]) || 0), 0);
+      out[side] = { rows, tot: { budget: sum('budget'), actual: sum('actual'), avg: sum('avg'), computed: sum('computed'), final: sum('final') } };
+    });
+    return out;
+  }
+  const basisHead = () => { const pi = allYears.find(x => x.y === prevYear), part = pi && pi.isCurrent && pi.partial; return { actual: `${prevYear} actual${part ? ' ' + spanOf(pi) : ''}`, hasPrev: !!pi }; };
+  const FUND_WHY = fc => `Needed to end ${year} with ${cashPeso(fc.target)}; regular giving alone would leave ${cashPeso(fc.endNoFund)}.`;
+  async function renderBasis() {
+    const pane = $('wz-pane-basis');
+    if (!pane.innerHTML) pane.innerHTML = '<div class="wz-note">Loading…</div>';
+    await ensureForecastData();
+    if (activeTab !== 'basis') return;
+    const D = basisData(), H = basisHead(), gap = cashForecast();
+    const missing = SIDES.reduce((n, s) => n + D[s].rows.filter(r => !r.why && !r.auto && r.final).length, 0);
+    let h = `<div class="wz-note">Dito makikita kung <strong>saan galing at bakit ganoon ang bawat amount</strong> ng ${year} budget. Ang <strong>Computed</strong> ay ang eksaktong lumabas (may butal); ang <strong>${year} budget</strong> ay ang rounded off. Ang dahilan ay awtomatikong galing sa numero ng linya - mag-type ng sarili mong dahilan para palitan ito.
+      <br><button type="button" class="smart-btn" data-wz="printbasis" style="margin-top:6px;">🖨️ Print budget basis (1 sheet)</button>
+      <label style="margin-left:8px;">Papel: <select id="wz-bs-paper" class="wz-sel">${Object.entries(PAPERS).map(([id, x]) => `<option value="${id}"${id === bsPaper ? ' selected' : ''}>${x.label}</option>`).join('')}</select></label></div>`;
+    if (missing) h += `<div class="wz-note warn">${missing} line(s) ang may amount na ikaw ang naglagay pero wala pang dahilan (naka-orange, o nasa "Add a new line"). Lagyan muna bago i-print.</div>`;
+    SIDES.forEach(side => {
+      const d = D[side], isInc = side === 'income';
+      h += `<h4 style="color:${isInc ? '#1e8449' : '#c0392b'}; margin:6px 0 8px;">${isInc ? '💰 Income' : '🧾 Expense'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${H.actual}</th><th class="n">Average<span class="wz-src">${basisSpan()}</span></th><th class="n">Geometric<span class="wz-src">estimate</span></th><th>Method / how computed</th><th>Why this figure</th><th class="n">Computed</th><th class="n">${year} budget<span class="wz-src">rounded off</span></th></tr></thead><tbody>`;
+      let cm = null;
+      d.rows.forEach(r => {
+        if (r.main !== cm) { cm = r.main; if (cm) h += `<tr class="wz-group"><td colspan="9">${esc(cm)}</td></tr>`; }
+        const dash = '<span class="wz-muted">–</span>';
+        h += `<tr data-side="${side}" data-key="${esc(r.key)}"><td>${esc(r.label)}${r.isNew ? ' <span class="wz-badge wz-possible">new</span>' : ''}</td><td class="n">${r.budget ? peso(r.budget) : dash}</td><td class="n">${H.hasPrev && r.actual ? peso(r.actual) : dash}</td><td class="n">${r.avg ? peso2(r.avg) : dash}</td><td class="n">${r.geo === null ? dash : peso2(r.geo)}</td>
+          <td class="wz-wrap">${r.isNew ? esc(r.how.name) : `<select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === r.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select>`}<div class="wz-muted">${esc(r.how.formula)}</div></td>
+          <td class="wz-wrap${!r.why && !r.auto && r.final ? ' wz-need' : ''}">${r.isNew ? (esc(r.why) || '<span class="wz-up">Wala pang dahilan</span>') : `<textarea class="wz-text" rows="3" maxlength="300" data-f="note" placeholder="${esc(r.auto || 'Bakit ito ang amount?')}">${esc(r.why)}</textarea>`}</td>
+          <td class="n">${peso2(r.computed)}</td><td class="n"><strong>${peso(r.final)}</strong></td></tr>`;
+      });
+      if (isInc && gap.gap) h += `<tr><td>Fundraising (target)</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="wz-wrap">From the Cash forecast</td><td class="wz-wrap">${esc(FUND_WHY(gap))}</td><td class="n">${peso2(gap.target - gap.endNoFund)}</td><td class="n"><strong>${peso(gap.gap)}</strong></td></tr>`;
+      const g = isInc ? gap.gap : 0, gc = g ? gap.target - gap.endNoFund : 0;
+      h += `<tr class="wz-total"><td>Total ${side}</td><td class="n">${peso(d.tot.budget)}</td><td class="n">${H.hasPrev ? peso(d.tot.actual) : '–'}</td><td class="n">${peso2(d.tot.avg)}</td><td></td><td></td><td></td><td class="n">${peso2(d.tot.computed + gc)}</td><td class="n">${peso(d.tot.final + g)}</td></tr></tbody></table></div>`;
+    });
+    pane.innerHTML = h;
+  }
+  function basisSheetHtml() {
+    const D = basisData(), H = basisHead(), fc = cashForecast(), pi = allYears.find(x => x.y === prevYear);
+    const part = pi && pi.isCurrent && pi.partial && pi.mode !== 'none';
+    const n2 = v => `${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, n0 = v => `${v < 0 ? '-' : ''}${Math.abs(Math.round(v)).toLocaleString('en-PH')}`;
+    let b = '';
+    SIDES.forEach(side => {
+      const d = D[side], isInc = side === 'income'; let cm = null;
+      b += `<tr class="sec"><td colspan="9">${isInc ? 'INCOME' : 'EXPENSES'}</td></tr>`;
+      d.rows.filter(r => r.final || r.budget || r.actual || r.avg).forEach(r => {
+        if (r.main !== cm) { cm = r.main; if (cm) b += `<tr class="grp"><td colspan="9">${esc(cm)}</td></tr>`; }
+        b += `<tr><td class="${r.main ? 'in' : ''}">${esc(r.label)}${r.isNew ? ' <i>(new)</i>' : ''}</td><td class="n">${r.budget ? n0(r.budget) : '–'}</td><td class="n">${H.hasPrev && r.actual ? n0(r.actual) : '–'}</td><td class="n">${r.avg ? n2(r.avg) : '–'}</td><td class="n">${r.geo === null ? '–' : n2(r.geo)}</td><td><b>${esc(r.how.name)}</b>${r.how.formula ? `<span class="f"><br>${esc(r.how.formula)}</span>` : ''}</td><td>${esc(r.why || r.auto || '–')}</td><td class="n">${n2(r.computed)}</td><td class="n fin">${n0(r.final)}</td></tr>`;
+      });
+      const g = isInc ? fc.gap : 0, gc = g ? fc.target - fc.endNoFund : 0;
+      if (g) b += `<tr><td>Fundraising (target)</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td><b>Target ending balance less expected ending balance</b></td><td>${esc(FUND_WHY(fc))}</td><td class="n">${n2(gc)}</td><td class="n fin">${n0(g)}</td></tr>`;
+      b += `<tr class="tot"><td>TOTAL ${isInc ? 'INCOME' : 'EXPENSES'}</td><td class="n">${n0(d.tot.budget)}</td><td class="n">${H.hasPrev ? n0(d.tot.actual) : '–'}</td><td class="n">${n2(d.tot.avg)}</td><td></td><td></td><td></td><td class="n">${n2(d.tot.computed + gc)}</td><td class="n fin">${n0(d.tot.final + g)}</td></tr>`;
+    });
+    return `<style>
+      @page { size: ${PAPERS[bsPaper].size}; margin: 10mm; }
+      body { --f: 10px; padding: 0 !important; margin: 0 auto; width: ${PAPERS[bsPaper].w}px; }
+      .c-how { width: 25%; } .c-why { width: 24%; } .short .c-how { width: 19.5%; } .short .c-why { width: 29.5%; } .short .bs th, .short .bs td { padding-top: .12em; padding-bottom: .12em; }
+      body.short .f, body:not(.short) .left-out { display: none; }
+      .snap-header { border-bottom-width: 2px; padding-bottom: 4px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; }
+      .snap-header h1 { font-size: 15px; } .snap-meta { font-size: 8px; line-height: 1.3; margin: 0; text-align: right; }
+      table.bs { font-size: var(--f); line-height: 1.22; table-layout: fixed; margin: 0 0 4px; }
+      .bs th, .bs td { padding: .22em .45em; vertical-align: top; overflow-wrap: break-word; } .bs th { font-size: .95em; }
+      .bs td { word-break: normal; } .bs .n { text-align: right; white-space: nowrap; overflow-wrap: normal; } .bs th.n { white-space: normal; }
+      .bs .in { padding-left: 1.2em; } .bs .f { color: #555; } .bs .fin { font-weight: bold; background: #fdf2f0; }
+      .bs .sec td { background: #8B0000; color: #fff; font-weight: bold; } .bs .grp td { background: #f4f6f7; color: #8B0000; font-weight: bold; }
+      .bs .tot td { font-weight: bold; border-top: 2px solid #8B0000; }
+      .bs tr { page-break-inside: avoid; break-inside: avoid; } .bs td, .bs th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .foot { font-size: 8px; color: #555; line-height: 1.35; }
+    </style>
+    <table class="bs"><colgroup><col style="width:13%"><col style="width:6%"><col style="width:6%"><col style="width:6.5%"><col style="width:6.5%"><col class="c-how"><col class="c-why"><col style="width:6.5%"><col style="width:6.5%"></colgroup>
+      <thead><tr><th>Budget line</th><th class="n">${prevYear} budget</th><th class="n">${H.actual}</th><th class="n">Average ${basisSpan()}</th><th class="n">Geometric estimate</th><th>How it was computed</th><th>Why this figure</th><th class="n">Computed</th><th class="n">${year} budget (rounded)</th></tr></thead><tbody>${b}</tbody></table>
+    <div class="foot">All amounts in Philippine pesos. Average = arithmetic mean of ${basisSpan()}. Geometric estimate = the last year's amount continued at its compound yearly growth rate, shown for comparison. An added % is an allowance for price increases (expenses) or growth in giving (income).<span class="left-out"> The year-by-year figures behind each average are left out here so that everything fits on one sheet.</span>
+      ${settings().roundTo > 1 ? `Computed amounts are rounded to the nearest ${peso(settings().roundTo)} (a smaller step for very small lines); amounts set by the Treasurer and fixed amounts are not.` : 'Amounts are rounded to the whole peso.'}${part ? ` The ${prevYear} amount used in the average is ${esc(curLabel(pi))}.` : ''}</div>`;
+  }
+  async function printBasisSheet() {
+    if (!isTreasurer()) return;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups for this page to print the budget basis.'); return; }
+    await ensureForecastData();
+    w.document.open(); w.document.write(buildReportSnapshotShell(`How the ${year} Budget Was Computed`, `January - December ${year}`, basisSheetHtml())); w.document.close();
+    setTimeout(() => { try {
+      // Largest text that still fits ONE sheet: first with the year-by-year arithmetic, then without it. Below 7.5px it would be
+      // unreadable, so a very long budget prints at a readable size on more sheets instead, with the header row repeated.
+      const body = w.document.body, max = PAPERS[bsPaper].h - 8, tall = () => body.getBoundingClientRect().height;
+      const fit = () => { for (let f = 11; f >= 7.5; f -= 0.25) { body.style.setProperty('--f', f + 'px'); if (tall() <= max) return true; } return false; };
+      if (!fit()) { body.classList.add('short'); if (!fit()) { body.classList.remove('short'); body.style.setProperty('--f', '9px');
+        $('wz-status').textContent = `Hindi kasya sa isang ${PAPERS[bsPaper].label} nang nababasa pa - lalabas sa higit sa isang pahina. Subukan ang mas malaking papel.`; } }
+      w.focus(); w.print(); } catch (e) { /* user can print from the tab */ } }, 400);
+  }
+
+  // ── Formal line descriptions (owner request) ──
+  // Written from the line's NAME only (first matching rule), so it is a starting text for the Treasurer to check, not a record
+  // of what was spent. {who} = the worker the main category is about; {x} = the line's own name.
+  const E_DESC = [
+    [/\b13th\b/, 'the 13th month pay of {who}'],
+    [/\b(sss|philhealth|pag ?ibig|hdmf)\b/, 'the government-mandated contributions ({x}) for {who}'],
+    [/\b(bop|pension|retirement|pcc)\b/, 'the pension and benefit contributions ({x}) for {who}'],
+    [/\b(medical|health|hospital\w*|hmo)\b/, 'the medical and health needs of {who}'],
+    [/\binsurance\b/, 'the insurance premiums ({x}) that protect the church, its workers and its property'],
+    [/\b(salar\w+|wages?|compensation|basic pay|stipend)\b/, 'the regular salary of {who}'],
+    [/\b(janitor\w*|caretaker|sexton|security guard|guard|secretary|admin\w* assistant|bookkeeper|driver|musician|pianist|organist)\b/, 'the compensation of the {x} for services rendered to the church'],
+    [/\b(allowances?|subsidy)\b/, 'the {x} given to {who} in the performance of their duties'],
+    [/\bhonorari\w+\b/, 'the honoraria of guest preachers, resource persons and others who render service to the church'],
+    [/\b(electric\w*|meralco|batelec|power)\b/, 'the monthly electricity bills of the church and its facilities'],
+    [/\bwater\b/, 'the monthly water bills of the church and its facilities'],
+    [/\b(internet|wi ?fi|broadband|telephone|phone|communications?|load)\b/, 'the internet, telephone and other communication expenses of the church'],
+    [/\butilit\w+\b/, 'the utility expenses of the church, such as electricity, water and communication'],
+    [/\b(vehicles?|car|van|service unit)\b/, 'the operation, registration and maintenance of the church vehicle'],
+    [/\b(repairs?|maintenance|upkeep|renovation)\b/, 'the repair and maintenance of the church building, parsonage, facilities and equipment'],
+    [/\b(clean\w*|janitorial|sanitation|garbage)\b/, 'the cleaning materials and sanitation needs of the church facilities'],
+    [/\b(print\w*|photocop\w*|bulletins?|tarpaulins?)\b/, 'the printing and reproduction of bulletins, reports and other church materials'],
+    [/\b(suppl\w+|stationery)\b/, 'the supplies and materials ({x}) needed in the day-to-day work of the church'],
+    [/\b(equipment|furniture|computers?|instruments?|sound system|appliances?)\b/, 'the purchase and replacement of equipment and furnishings ({x}) used in worship and ministry'],
+    [/\bdistrict\b.*\b(apportionments?|fund|share|support)\b|\bapportionments?\b.*\bdistrict\b/, 'the church\'s share in the apportionment of the District, in support of its ministries'],
+    [/\bconference\b.*\b(apportionments?|fund|share|support)\b|\bapportionments?\b.*\bconference\b/, 'the church\'s share in the apportionment of the Annual Conference, in support of its ministries'],
+    [/\b(apportionments?|connectional)\b/, 'the connectional giving of the church to the wider United Methodist Church'],
+    [/\b(conferences?|conventions?|delegates?|assembl\w+)\b/, 'the registration, travel and related expenses of official delegates to church conferences and gatherings ({x})'],
+    [/\b(seminars?|trainings?|workshops?|leadership)\b/, 'the training and development of church leaders, workers and members'],
+    [/\b(transport\w*|travel|fare|gas\w*|fuel)\b/, 'the transportation and travel expenses incurred in official church work'],
+    [/\b(vbs|dvbs|vacation (bible|church) school)\b/, 'the materials, meals and other needs of the Vacation Bible School'],
+    [/\b(christian education|sunday school|bible stud\w+|nurture|discipleship)\b/, 'the Christian education program of the church, including teaching materials and activities'],
+    [/\b(umyf|youth)\b/, 'the programs and activities of the youth ministry'],
+    [/\b(umyaf|young adults?)\b/, 'the programs and activities of the young adult ministry'],
+    [/\b(children|kids)\b/, 'the programs and activities of the children\'s ministry'],
+    [/\b(umwscs|wscs|women)\b/, 'the programs and activities of the women\'s organization'],
+    [/\b(umm|men)\b/, 'the programs and activities of the men\'s organization'],
+    [/\b(seniors?|older persons?|elderly)\b/, 'the programs and activities for the senior members of the church'],
+    [/\b(scholar\w*|educational assistance)\b/, 'the educational assistance given to qualified scholars of the church'],
+    [/\b(benevolen\w+|assistance|calamity|relief|bereavement|funeral|indigent)\b/, 'the assistance extended to members and persons in need ({x})'],
+    [/\b(missions?|outreach|evangelis\w+|church plant\w*|witness)\b/, 'the mission, evangelism and outreach work of the church'],
+    [/\b(communion|altar|flowers?|worship|music|choir|liturg\w+)\b/, 'the needs of the worship services, such as altar, communion and music ministry requirements'],
+    [/\b(christmas|advent)\b/, 'the church\'s Christmas celebration and related activities'],
+    [/\b(holy week|lent\w*|easter)\b/, 'the observance of the Lenten season, Holy Week and Easter'],
+    [/\banniversar\w+\b/, 'the celebration of the church anniversary'],
+    [/\b(special events?|celebrations?|programs?|activit\w+)\b/, 'the special programs, celebrations and activities of the church ({x})'],
+    [/\b(foods?|meals?|snacks?|refreshments?|fellowship|hospitality)\b/, 'the food and refreshments served during fellowship, meetings and other church gatherings'],
+    [/\bmeetings?\b/, 'the expenses for the official meetings of church councils and committees'],
+    [/\b(love ?gifts?|gifts?|tokens?)\b/, 'the love gifts and tokens of appreciation given by the church'],
+    [/\b(subscriptions?|publications?|literature|upper room|devotional\w*|books?)\b/, 'the devotional materials, publications and subscriptions used in ministry'],
+    [/\b(tax\w*|permits?|licen[sc]es?|legal|registration|notar\w+)\b/, 'the taxes, permits, legal and registration requirements of the church'],
+    [/\bbank\b/, 'the service charges and related fees of the church\'s bank accounts'],
+    [/\b(audit\w*|accounting)\b/, 'the expenses for the audit and proper keeping of the church\'s financial records'],
+    [/\b(contingenc\w+|emergenc\w+|reserves?)\b/, 'unforeseen and urgent church expenses that are not covered by the other budget lines'],
+    [/\b(rent|rentals?|housing|parsonage)\b/, 'the housing and rental expenses ({x}) shouldered by the church'],
+    [/\b(building|construction|property|land|improvements?)\b/, 'the improvement and development of church property'],
+    [/\b(loans?|amortization|debts?)\b/, 'the payment of the church\'s loans and other financial obligations']
+  ];
+  const I_DESC = [
+    [/\b(love ?gifts?|donations?|donors?)\b/, 'the donations and love gifts given by members, friends and partners of the church'],
+    [/\btithes?\b/, 'the tithes faithfully given by members as their regular support for the ministries of the church'],
+    [/\bpledges?\b|\bfaith promise\b/, 'the amounts given by members in fulfillment of their pledges to the church'],
+    [/\bfund ?rais\w+\b/, 'the net proceeds of fundraising activities held for the needs of the church'],
+    [/\bthanksgiving\b/, 'the thanksgiving offerings given by members in gratitude for God\'s blessings'],
+    [/\b(christmas|advent)\b/, 'the special offerings received during the Christmas season'],
+    [/\b(holy week|lent\w*|easter)\b/, 'the special offerings received during the Lenten season, Holy Week and Easter'],
+    [/\banniversar\w+\b/, 'the special offerings received in celebration of the church anniversary'],
+    [/\bbirthdays?\b/, 'the birthday offerings given by members'],
+    [/\b(sunday school|children)\b/, 'the offerings collected during Sunday School and children\'s activities'],
+    [/\bcommunion\b/, 'the offerings received during the celebration of Holy Communion'],
+    [/\bmissions?\b/, 'the offerings given for the mission and outreach work of the church'],
+    [/\bbuilding\b/, 'the offerings given for the construction and improvement of church facilities'],
+    [/\b(interest|investments?|time deposits?|dividends?)\b/, 'the interest and other earnings from the deposits and investments of the church'],
+    [/\b(rent\w*|facilit\w+|parking|weddings?|use of)\b/, 'the contributions received for the use of church facilities ({x})'],
+    [/\b(activit\w+|registration|contributions?)\b/, 'the contributions received from members and participants for church activities ({x})'],
+    [/\b(subsidy|grants?|assistance|support)\b/, 'the financial support received from partner churches, offices and organizations'],
+    [/\b(special|occasional)\b/, 'the special offerings received on particular occasions during the year'],
+    [/\b(offerings?|loose|sunday|collections?|regular)\b/, 'the offerings collected during the regular worship services of the church']
+  ];
+  const andList = a => a.length < 2 ? (a[0] || '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+  function formalDesc(side, key) {
+    const label = lastSeg(key).trim(), main = key.includes(' - ') ? mainOf(key) : '', rules = side === 'income' ? I_DESC : E_DESC;
+    const open = side === 'income' ? 'This line covers' : 'This budget is allotted for', parts = label.split('/').map(x => x.trim()).filter(Boolean);
+    if (parts.length > 2) return `${open} the following${main ? ` under ${main}` : ''}: ${andList(parts)}.`.slice(0, 500);
+    const m = norm(main), who = /deaconess/.test(m) ? 'the Deaconess' : /administrative pastor/.test(m) ? 'the Administrative Pastor' : /pastor|clergy/.test(m) ? 'the Pastor' : main && !/^(personnel|administration|salar\w+)/.test(m) ? `the workers under ${main}` : 'the church workers';
+    if (side === 'expense' && /\b(repairs?|maintenance)\b/.test(m)) return `This budget is allotted for the repair and maintenance of church property (${label}).`.slice(0, 500);
+    const t = norm(label), hit = rules.find(r => r[0].test(t));
+    if (hit) return `${open} ${hit[1].split('{who}').join(who).split('{x}').join(label)}.`.slice(0, 500);
+    return (side === 'income' ? `This line covers the amounts received by the church as ${label}${main ? `, under ${main}` : ''}.`
+      : `This budget is allotted for ${label}${main ? `, under ${main}` : ''}, and covers the expenses directly related to it during the year.`).slice(0, 500);
+  }
+  function useFormalDesc(tr) {
+    if (!tr) return; const side = tr.dataset.side, key = tr.dataset.key, t = formalDesc(side, key), cur = String(descState[side][key] || '').trim();
+    if (cur === t) return;
+    if (cur && !confirm(`Palitan ang description ng "${key}"?\n\nNgayon: ${cur}\n\nBago: ${t}`)) return;
+    descState[side][key] = t; markDirty(); renderDesc();
+  }
+  function fillFormalDescs(all) {
+    const todo = []; SIDES.forEach(side => lines(side).forEach(key => { const cur = String(descState[side][key] || '').trim(), t = formalDesc(side, key); if (cur !== t && (all || !cur)) todo.push({ side, key, t, cur }); }));
+    const man = manualLines.filter(m => m.name && !String(m.desc || '').trim());
+    if (!todo.length && !man.length) { alert('Lahat ng linya ay may description na.'); return; }
+    const over = todo.filter(x => x.cur).length;
+    if (over && !confirm(`${over} description na isinulat mo ang mapapalitan. Ituloy?\n\nHindi pa ito nase-save hangga't hindi mo pinipindot ang Save draft.`)) return;
+    todo.forEach(x => { descState[x.side][x.key] = x.t; }); man.forEach(m => { m.desc = formalDesc(m.side, manualKey(m)); });
+    markDirty(); renderDesc();
+  }
+
   // ── events (delegated; no user text inside inline handlers) ──
   function onLineInput(e) {
     const tr = e.target.closest('tr[data-key]'); if (!tr) return;
@@ -4491,7 +4803,7 @@
     else if (f === 'note') { st.note = String(e.target.value || '').slice(0, 300); markDirty(); return; }
     else if (f === 'confirm') { st.confirm = e.target.checked; }
     else return;
-    markDirty(); renderLines(side);
+    markDirty(); if (activeTab === 'basis') renderBasis(); else renderLines(side);
   }
   function onMiscInput(e) {
     const tr = e.target.closest('tr[data-mid]'); if (!tr) return;
@@ -4518,10 +4830,14 @@
       else if (a === 'finalize') finalize();
       else if (a === 'print') printProposal();
       else if (a === 'printbudget') printFinalBudget();
+      else if (a === 'printbasis') printBasisSheet();
+      else if (a === 'formaldesc') useFormalDesc(b.closest('tr[data-key]'));
+      else if (a === 'formalblank') fillFormalDescs(false);
+      else if (a === 'formalall') fillFormalDescs(true);
       else if (a === 'usedesc') {
         const tr = b.closest('tr[data-key]'); const side = tr.dataset.side, key = tr.dataset.key;
-        const cur = String(descState[side][key] || '').trim(); const sug = 'Kasama: ' + descSuggest(side, key).map(x => x.label).join(', ') + '.';
-        descState[side][key] = cur ? cur + ' ' + sug : sug; markDirty(); renderDesc();
+        const cur = String(descState[side][key] || '').trim(); const sug = 'It includes ' + andList(descSuggest(side, key).map(x => x.label)) + '.';
+        descState[side][key] = (cur ? cur + ' ' + sug : sug).slice(0, 500); markDirty(); renderDesc();
       }
       else if (a === 'archive') archiveProposal();
       else if (a === 'addmanual') addManual(b.dataset.side);
@@ -4545,12 +4861,13 @@
     });
     modal.addEventListener('change', e => {
       const t = e.target;
-      if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-cutoff' || t.id === 'wz-curmode') { markDirty(); recomputeAll(); return; }
+      if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-round' || t.id === 'wz-cutoff' || t.id === 'wz-curmode') { markDirty(); recomputeAll(); return; }
+      if (t.id === 'wz-bs-paper') { bsPaper = PAPERS[t.value] ? t.value : 'a4'; return; }
       if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
       if (t.closest('tr[data-man]')) onManualInput(e);
       else if (t.closest('#wz-pane-cash')) onCashInput(e);
       else if (t.dataset.f === 'alias') { if (t.value) setMatch(t.closest('tr[data-key]').dataset.side, t.value, t.closest('tr[data-key]').dataset.key); }
-      else if (t.closest('#wz-pane-income, #wz-pane-expense')) onLineInput(e);
+      else if (t.closest('#wz-pane-income, #wz-pane-expense, #wz-pane-basis')) onLineInput(e);
       else if (t.closest('#wz-pane-misc')) onMiscInput(e);
       else if (t.dataset.f === 'desc') { const tr = t.closest('tr[data-key]'); descState[tr.dataset.side][tr.dataset.key] = String(t.value || '').slice(0, 500); markDirty(); }
       else if (t.dataset.f === 'map') {

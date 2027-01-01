@@ -316,6 +316,14 @@ service cloud.firestore {
       allow create, update, delete: if hasRole(['Treasurer']);
     }
 
+    // Dollars the church holds (financial-overview.html). Kept apart from
+    // income/expenses so a US$ amount never enters a peso total. Read by the
+    // roles that can open Financial Overview; only the Treasurer writes.
+    match /dollarEntries/{docId} {
+      allow read: if hasRole(['Treasurer', 'Pastor', 'Auditor', 'Finance Committee']);
+      allow create, update, delete: if hasRole(['Treasurer']);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

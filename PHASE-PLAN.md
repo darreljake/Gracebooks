@@ -960,3 +960,8 @@ Status: Done (code side); deploys with the push to main (hosting + **firestore.r
 - **Cause:** `reports.html` read income and expenses with `orderBy('date','desc').limit(1000)`, so only the 1,000 newest entries were loaded. With the Jan-Feb 2026 Excel uploads the year passed 1,000 entries and the oldest months (January, February) silently lost entries. `orderBy('date')` also dropped any entry with no `date` field, which `print-report.html` counts as 2026-01-01.
 - **Fix:** `reports.html` now reads the whole `income`/`expenses` collections (same as `print-report.html` and `budget-vs-actual.html`), and an undated entry counts as 2026-01-01 there and in `budget-vs-actual.html`'s actuals (previously `new Date(undefined)` left it out of every month), matching Print Report / Financial Overview / Council Dashboard.
 - Print Report itself is unchanged.
+
+## Budget Wizard basis sheet, rounding, formal descriptions + Dollar Account (2027-01-01)
+- **Budget Wizard:** new "Basis ng bawat amount" tab and one-sheet printout (last year's budget and actual, average, how computed, why, computed amount, rounded budget); "Round off to" in the toolbar (default ₱100); formal line descriptions generated from each line's name; the wizard scrolls as one page on a phone.
+- **Financial Overview:** separate US$ Dollar Account (`dollarEntries`, new Firestore rule), never added to a peso total; included in the saved version.
+- Print Report unchanged. Details in `FEATURE-NOTES.md`.
