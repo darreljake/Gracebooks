@@ -615,12 +615,29 @@
       return !!(record && record.isPayrollGenerated && !record.isBenefit);
   }
 
+  // Payroll generated before 2026-08-25 subtracted Decker/BOP from net pay
+  // without storing which deduction it was. Saving such a row from its named
+  // parts alone would raise net pay and drop the amount from Deductions
+  // Payable, so the unnamed part is prefilled: BOP for the Pastor, else Decker.
+  function unnamedPayrollDeduction(record) {
+      const netPay = parseFloat(record && record.netPay);
+      if (!isPayrollEarningRow(record) || !Number.isFinite(netPay)) return 0;
+      const named = ['workersTithe', 'sssDeduction', 'deckerDeduction', 'bopDeduction', 'otherDeductionAmount']
+          .reduce((sum, k) => sum + (Number(record[k]) || 0), 0);
+      const gap = Math.round(((Number(record.amount) || 0) - netPay - named) * 100) / 100;
+      return gap > 0 ? gap : 0;
+  }
+
   function setPayrollDeductionFields(record) {
       const show = isPayrollEarningRow(record);
+      const unnamed = unnamedPayrollDeduction(record);
+      const isPastor = !!record && record.role === 'Pastor';
+      const decker = show ? (Number(record.deckerDeduction) || 0) + (isPastor ? 0 : unnamed) : 0;
+      const bop = show ? (Number(record.bopDeduction) || 0) + (isPastor ? unnamed : 0) : 0;
       document.getElementById('decker-container').style.display = show ? 'block' : 'none';
       document.getElementById('bop-container').style.display = show ? 'block' : 'none';
-      document.getElementById('exp-decker').value = (show && record.deckerDeduction) || '';
-      document.getElementById('exp-bop').value = (show && record.bopDeduction) || '';
+      document.getElementById('exp-decker').value = decker || '';
+      document.getElementById('exp-bop').value = bop || '';
   }
 
   function loadRecurringExpense() {
@@ -829,7 +846,8 @@
 
       document.getElementById('edit-banner').style.display = 'flex';
       document.getElementById('edit-banner-text').textContent = `Editing ${record.date || ''} expense. Select a receipt only if you want to replace the current file.`
-          + (isPayrollEarningRow(record) && record.otherDeductionAmount ? ` This payroll also has another deduction, kept as is: ${record.otherDeductionName || 'Other'} ₱${record.otherDeductionAmount}.` : '');
+          + (isPayrollEarningRow(record) && record.otherDeductionAmount ? ` This payroll also has another deduction, kept as is: ${record.otherDeductionName || 'Other'} ₱${record.otherDeductionAmount}.` : '')
+          + (unnamedPayrollDeduction(record) ? ` ₱${unnamedPayrollDeduction(record)} was already taken from net pay without a name; it is filled in as ${record.role === 'Pastor' ? 'BOP' : 'Decker'} - check it before saving.` : '');
       document.getElementById('save-btn').textContent = 'Update Expense';
       window.scrollTo({ top: 0, behavior: 'smooth' });
   }
