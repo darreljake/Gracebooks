@@ -504,6 +504,21 @@
       { w: 4, e: 'Admin', t: 'Pag-ibig / HDMF (Church Share)', g: 508, tithe: 0, sss: 0, odName: '', odAmt: 0 }
   ];
 
+  // Funds created in Financial Overview > New Fund (settings/beginningBalances.customFunds) join the Source of Fund list.
+  // copied between expenses / cash-voucher - keep in step.
+  let customFundNames = {};
+  function ensureFundOption(selectId, id) {
+    const sel = document.getElementById(selectId);
+    if (!sel || !String(id || '').startsWith('fund-') || [...sel.options].some(o => o.value === id)) return;
+    sel.add(new Option('🗂️ ' + (customFundNames[id] || 'Fund'), id));
+  }
+  async function loadCustomFunds(selectId) {
+    try {
+      const doc = await db.collection('settings').doc('beginningBalances').get();
+      ((doc.exists && doc.data().customFunds) || []).forEach(f => { customFundNames[f.id] = f.name; ensureFundOption(selectId, f.id); });
+    } catch (e) { console.warn('Custom funds unavailable', e && e.message); }
+  }
+
   async function initApp() {
       activeUserProfile = window.graceBooksUser || await window.graceBooksAuthReady;
       // Load Settings
@@ -534,6 +549,7 @@
       yrSel.value = currentYear;
       
       fetchBudgetCategories();
+      await loadCustomFunds('exp-payment');
       listenToLedger();
   }
 
@@ -833,6 +849,7 @@
       }, 200);
 
       document.getElementById('exp-date').value = record.date || new Date().toISOString().split('T')[0];
+      ensureFundOption('exp-payment', record.payment);
       document.getElementById('exp-payment').value = record.payment || 'cash-hand';
       document.getElementById('exp-particular').value = record.sub || '';
       document.getElementById('exp-payee').value = record.payee || '';
@@ -1496,7 +1513,7 @@
               ? `<span class="badge-paid">Paid</span>`
               : `<span class="badge-pending">Pending</span> <button class="btn-mark-paid" onclick="markAsPaid('${e.id}')">Mark as Paid</button>`;
 
-          let accText = e.payment === 'cash-bank' ? 'Bank' : e.payment === 'petty-cash' ? 'Petty Cash' : e.payment === 'building' ? 'Building' : e.payment === 'mission' ? 'Mission' : e.payment === 'investment' ? 'Investment' : 'Cash Hand';
+          let accText = e.payment === 'cash-bank' ? 'Bank' : e.payment === 'petty-cash' ? 'Petty Cash' : e.payment === 'building' ? 'Building' : e.payment === 'mission' ? 'Mission' : e.payment === 'investment' ? 'Investment' : String(e.payment || '').startsWith('fund-') ? escapeHtml(customFundNames[e.payment] || 'Fund') : 'Cash Hand';
           let receiptName = escapeHtml(e.receiptName || 'Receipt/Voucher');
           let annotationCount = (e.receiptAnnotations || []).length;
           let highlightBadge = annotationCount ? `<span style="background:#8B0000; color:white; font-size:10px; padding:2px 6px; border-radius:10px; margin-left:6px;" title="${e.receiptAnnotationsLocked ? 'Highlights locked' : 'Highlights'}">${e.receiptAnnotationsLocked ? '🔒' : '🖍'} ${annotationCount}</span>` : '';

@@ -922,6 +922,13 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     { id:'mission',    name:'Mission Fund' },
     { id:'investment', name:'Investments/TD' }
   ];
+  // Funds the Treasurer created in Financial Overview (settings/beginningBalances.customFunds): always restricted.
+  // copied between print-report / council-dashboard / member-report - keep in step.
+  function addCustomFunds(list) {
+    (Array.isArray(list) ? list : []).forEach(f => {
+      if (f && f.id && !FINANCIAL_ACCOUNTS.some(a => a.id === f.id)) FINANCIAL_ACCOUNTS.push({ id: f.id, name: f.name || 'Fund' });
+    });
+  }
   
   // Default Signatories Variables (Nakalagay na ang Label, Name, at Title)
   let signatories = {
@@ -1363,6 +1370,8 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       const data = s.data();
       beginningAccounts = data.accounts || {};
       generalFundAccounts = data.generalFundAccounts || {};
+      addCustomFunds(data.customFunds);
+      FINANCIAL_ACCOUNTS.forEach(a => KNOWN_ACCOUNT_IDS.add(a.id));
       systemInitialBalance = getGeneralFundBeginningBalance();
     }
     render();
@@ -3389,7 +3398,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
   // Fund Receipts/Disbursements. Every other account still follows the
   // setting (default: General Fund).
   function isGeneralFundAccount(id) {
-    if (id === 'building') return false;
+    if (id === 'building' || String(id).startsWith('fund-')) return false; // 'fund-...' = a fund created in Financial Overview
     return generalFundAccounts[id] !== false;
   }
 

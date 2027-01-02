@@ -2527,7 +2527,7 @@
   const PLACEHOLDER_ADVANCE_CATEGORY = 'Non-Budgeted - Staff Cash Advance (Pending Liquidation)';
   const CASH_ADVANCE_RETURN_LABEL = 'cash advance return';
   function isGeneralFundAccount(id) {
-    if (id === 'building') return false;
+    if (id === 'building' || String(id).startsWith('fund-')) return false; // 'fund-...' = a fund created in Financial Overview
     return generalFundAccounts[id] !== false;
   }
   function isBuildingFundEntry(d, isExpense) {

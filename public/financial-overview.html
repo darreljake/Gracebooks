@@ -198,6 +198,18 @@
     .account-card.building    { background:linear-gradient(135deg,#7d3c98,#9b59b6); }
     .account-card.mission     { background:linear-gradient(135deg,#d35400,#e67e22); }
     .account-card.investment  { background:linear-gradient(135deg,#1a6b8a,#148f77); }
+    .account-card.custom-fund, .detail-header.custom-fund { background:linear-gradient(135deg,#4a235a,#a93226); }
+    .account-card.new-fund    { background:#fff; color:#8B0000; border:2px dashed #c0392b; }
+    .fund-tools { padding:12px 16px; font-size:12px; color:#666; line-height:1.45; background:#f8fafc; border-bottom:1px solid #f0f0f0; }
+    .fund-tools button { margin:8px 6px 0 0; border:none; background:#e8ecf1; color:#1a5276; border-radius:6px; padding:8px 12px; font-size:12px; font-weight:600; cursor:pointer; font-family:'Poppins',sans-serif; }
+    .ded-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .ded-table th, .ded-table td { padding:7px 8px; text-align:right; white-space:nowrap; border-bottom:1px solid #eee; }
+    .ded-table th:first-child, .ded-table td:first-child { text-align:left; }
+    .ded-table th { background:#f8fafc; color:#555; font-size:11px; }
+    .ded-table tr.ded-month { cursor:pointer; }
+    .ded-table tr.ded-month:hover { background:#fdf6f6; }
+    .ded-table .held { color:#b03a2e; font-weight:700; } .ded-table .over { color:#8a6d00; font-weight:700; } .ded-table .ok { color:#1e8449; }
+    .ded-note { font-size:12px; color:#555; line-height:1.5; margin:10px 0; } .ded-note.warn { background:#fff8e1; border:1px solid #f0dca0; border-radius:8px; padding:10px 12px; }
     .account-card.dollar      { background:linear-gradient(135deg,#0b5345,#1d8348); }
 
     .acc-icon   { font-size:24px; margin-bottom:8px; }
@@ -461,6 +473,7 @@
         <div class="h-label" id="hero-payroll-payable-label">Deductions Payable</div>
         <div class="h-value" id="hero-payroll-payable">&#8369;0.00</div>
         <button class="payable-btn treasurer-only-financial" onclick="openModal('deduction-payment-modal')">Record Payment</button>
+        <button class="payable-btn treasurer-only-financial" onclick="openModal('deduction-history-modal')">History</button>
       </div>
     </div>
     <div class="hero-note" id="hero-cash-after-payable">Cash Hand + Bank after May payable: &#8369;0.00</div>
@@ -520,6 +533,7 @@
         <div class="ds-value out" id="ds-out">₱0.00</div>
       </div>
     </div>
+    <div class="fund-tools" id="fund-tools" style="display:none;"></div>
     <div class="detail-trans treasurer-only-financial">
       <h5>Account Transactions</h5>
       <div id="detail-trans-list"></div>
@@ -740,6 +754,34 @@
   </div>
 </div>
 
+<!-- NEW FUND MODAL -->
+<div class="modal-overlay" id="fund-modal">
+  <div class="modal-box">
+    <div class="modal-handle"></div>
+    <h3>🗂️ New Fund</h3>
+    <div class="modal-form-group">
+      <label for="fund-name">Fund Name</label>
+      <input type="text" id="fund-name" maxlength="50" placeholder="e.g. Annuity Fund - Pastor" />
+    </div>
+    <p style="font-size:12px;color:#777;line-height:1.5;margin-bottom:16px;">
+      Isang hiwalay na reserba ito. Pagkagawa, mag-Transfer mula Cash on Hand o Cash in Bank papunta rito.
+      Ang transfer ay hindi expense; ang expense ay ire-record lang kapag ibinigay na ang pera.
+    </p>
+    <button class="modal-btn green" id="fund-save-btn" onclick="createCustomFund()">✅ Create Fund</button>
+    <button class="modal-cancel" onclick="closeModal('fund-modal')">Cancel</button>
+  </div>
+</div>
+
+<!-- DEDUCTIONS PAYABLE HISTORY MODAL -->
+<div class="modal-overlay" id="deduction-history-modal">
+  <div class="modal-box wide">
+    <div class="modal-handle"></div>
+    <h3>Deductions Payable History</h3>
+    <div id="deduction-ledger-body"></div>
+    <button class="modal-cancel" onclick="closeModal('deduction-history-modal')" style="margin-top:16px;">Close</button>
+  </div>
+</div>
+
 <!-- DEDUCTION PAYMENT MODAL -->
 <div class="modal-overlay" id="deduction-payment-modal">
   <div class="modal-box">
@@ -907,6 +949,7 @@
     }
     canManageFinancials = profile.role === 'Treasurer';
     applyFinancialRoleAccess();
+    renderAccounts();
     loadUsdEntries();
   });
 
@@ -1017,6 +1060,10 @@ function setupFinancialListeners() {
         deductionPaymentAmount: isDeductionPayment ? grossAmount : 0,
         isDeductionPayment,
         deductionKind: data.deductionKind || '',
+        // named parts of the withheld amount, for the Deductions Payable History only
+        ded: hasNetPayroll ? { 'Workers Tithe': +data.workersTithe || 0, 'SSS': +data.sssDeduction || 0, 'BOP': +data.bopDeduction || 0, 'Decker': +data.deckerDeduction || 0, 'Other': +data.otherDeductionAmount || 0 } : null,
+        role: data.role || '',
+        payrollParticulars: data.payrollParticulars || '',
         desc: isDeductionPayment
           ? data.sub || `${data.deductionKind || "Deduction"} payment`
           : hasNetPayroll
@@ -1043,9 +1090,10 @@ db.collection("settings").doc("beginningBalances").onSnapshot((doc) => {
   if (doc.exists) {
     const data = doc.data().accounts || {};
     const included = doc.data().generalFundAccounts || {};
+    syncCustomFunds(doc.data().customFunds);
     ACCOUNTS.forEach(a => {
       a.beginning = parseFloat(data[a.id]) || 0;
-      a.includedInGeneralFund = included[a.id] !== false;
+      a.includedInGeneralFund = !a.custom && included[a.id] !== false;
     });
     combineAndRender();
   }
@@ -1063,9 +1111,20 @@ db.collection("settings").doc("cashControlSettings").onSnapshot((doc) => {
   if (typeof renderCashControl === 'function') renderCashControl();
 });
 
+// Funds the Treasurer created (settings/beginningBalances.customFunds: [{id:'fund-...', name}]).
+// Always restricted. They live in the document this page and the reports already read.
+function syncCustomFunds(list) {
+  const funds = (Array.isArray(list) ? list : []).filter(f => f && f.id);
+  for (let i = ACCOUNTS.length - 1; i >= 0; i--) if (ACCOUNTS[i].custom) ACCOUNTS.splice(i, 1);
+  funds.forEach(f => ACCOUNTS.push({ id: f.id, name: f.name || 'Fund', icon: '🗂️', cls: 'custom-fund', balance: 0, beginning: 0, includedInGeneralFund: false, custom: true }));
+  if (selectedAccountId && !ACCOUNTS.some(a => a.id === selectedAccountId)) closeDetail();
+}
+
 // ITO ANG MAGSASAMA NG DATA AT MAG-A-ADD NG TAMANG BALANCES
 function combineAndRender() {
     transactions = [...fbIncome, ...fbExpenses];
+    const customNames = new Map(ACCOUNTS.filter(a => a.custom).map(a => [a.id, a.name]));
+    transactions.forEach(t => { if (customNames.has(t.targetAccId)) t.account = customNames.get(t.targetAccId); });
 
     transactions.sort((a, b) => {
         const dateA = a.date || "";
@@ -1256,7 +1315,8 @@ function budgetedIncomeForMonth(month) {
       .filter(a => a.id === 'cash-hand' || a.id === 'cash-bank')
       .reduce((s,a)=>s+(parseFloat(a.balance) || 0),0);
     const restrictedDesignated = ACCOUNTS
-      .filter(a => !['cash-hand','cash-bank'].includes(a.id) && a.includedInGeneralFund === false)
+      // A created fund is filled by a transfer that already left Cash on Hand/Bank, so subtracting it here would count it twice.
+      .filter(a => !['cash-hand','cash-bank'].includes(a.id) && !a.custom && a.includedInGeneralFund === false)
       .reduce((s,a)=>s+(parseFloat(a.balance) || 0),0);
     const payrollPayable = getCurrentPayrollPayable();
     const approvedPayables = (parseFloat(cashControlSettings.approvedPayables) || 0) + payrollPayable;
@@ -1664,10 +1724,181 @@ function budgetedIncomeForMonth(month) {
       ACCOUNTS.map(a => `
         <div class="account-card ${a.cls} ${selectedAccountId===a.id?' selected':''}" onclick="selectAccount('${a.id}')">
           <div class="acc-icon">${a.icon}</div>
-          <div class="acc-name">${a.name}</div>
+          <div class="acc-name">${escapeHtml(a.name)}</div>
           <div class="acc-amount">₱${fmt(a.balance)}</div>
           <div class="acc-sub">Available Balance</div>
-        </div>`).join('') + usdCardHtml();
+        </div>`).join('') + usdCardHtml() + (canManageFinancials ? `
+        <div class="account-card new-fund" onclick="openModal('fund-modal')">
+          <div class="acc-icon">➕</div>
+          <div class="acc-name">New Fund</div>
+          <div class="acc-sub">e.g. Annuity reserve</div>
+        </div>` : '');
+  }
+
+  // ── CREATED FUNDS ─────────────────────────────────────────────────────
+  // Each change re-reads the document in a transaction, so two open tabs cannot drop each other's fund.
+  async function changeCustomFunds(action, mutate) {
+    const ref = db.collection('settings').doc('beginningBalances');
+    const result = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const data = snap.exists ? snap.data() : {};
+      const before = Array.isArray(data.customFunds) ? data.customFunds : [];
+      const r = mutate(before.map(f => ({ ...f })), data);
+      tx.set(ref, { customFunds: r.funds }, { merge: true });
+      return { ...r, before };
+    });
+    const user = firebase.auth().currentUser;
+    await db.collection('auditLogs').add({
+      action, collection: 'settings', docId: 'beginningBalances', summary: result.summary,
+      before: { customFunds: result.before }, after: { customFunds: result.funds },
+      actorUid: user ? user.uid : '', actorEmail: user ? user.email : '',
+      actorName: activeUserProfile ? activeUserProfile.name : '', actorRole: activeUserProfile ? activeUserProfile.role : '',
+      createdAt: new Date().toISOString()
+    }).catch(err => console.error('Audit log failed', err));
+    return result;
+  }
+  const cleanFundName = v => String(v || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 50);
+  function assertFundName(name, funds, ownId) {
+    const key = name.toLowerCase();
+    if (!name) throw new Error('Enter a fund name.');
+    if (ACCOUNTS.some(a => !a.custom && a.name.toLowerCase() === key) || funds.some(f => f.id !== ownId && String(f.name || '').toLowerCase() === key)) throw new Error('That fund name already exists.');
+  }
+
+  async function createCustomFund() {
+    if (!canManageFinancials) return;
+    const input = document.getElementById('fund-name');
+    const btn = document.getElementById('fund-save-btn');
+    const name = cleanFundName(input.value);
+    const id = 'fund-' + db.collection('settings').doc().id;
+    btn.disabled = true;
+    try {
+      await changeCustomFunds('fund_created', funds => {
+        assertFundName(name, funds);
+        return { funds: [...funds, { id, name }], summary: `Created fund "${name}"` };
+      });
+      input.value = '';
+      closeModal('fund-modal');
+      showToast('Fund created. You can now transfer money into it.');
+    } catch (err) { console.error(err); showToast(err.message || 'Could not create the fund.'); }
+    btn.disabled = false;
+  }
+
+  async function renameCustomFund(id) {
+    const acc = ACCOUNTS.find(a => a.id === id && a.custom);
+    if (!acc || !canManageFinancials) return;
+    const typed = prompt('New fund name:', acc.name);
+    if (typed === null) return;
+    const name = cleanFundName(typed);
+    try {
+      await changeCustomFunds('fund_renamed', funds => {
+        assertFundName(name, funds, id);
+        return { funds: funds.map(f => f.id === id ? { ...f, name } : f), summary: `Renamed fund "${acc.name}" to "${name}"` };
+      });
+      showToast('Fund renamed.');
+    } catch (err) { console.error(err); showToast(err.message || 'Could not rename the fund.'); }
+  }
+
+  // Only a fund that was never used can go: its transfers would otherwise point to an account no report knows.
+  async function removeCustomFund(id) {
+    const acc = ACCOUNTS.find(a => a.id === id && a.custom);
+    if (!acc || !canManageFinancials) return;
+    if (acc.beginning || transactions.some(t => t.targetAccId === id)) { showToast('This fund has transactions or a balance, so it cannot be removed.'); return; }
+    if (!confirm(`Remove the fund "${acc.name}"?`)) return;
+    try {
+      await changeCustomFunds('fund_removed', funds => ({ funds: funds.filter(f => f.id !== id), summary: `Removed unused fund "${acc.name}"` }));
+      showToast('Fund removed.');
+    } catch (err) { console.error(err); showToast('Could not remove the fund.'); }
+  }
+
+  function transferToFund(id) {
+    openModal('transfer-modal');
+    document.getElementById('transfer-from').value = 'cash-bank';
+    document.getElementById('transfer-to').value = id;
+  }
+
+  // ── DEDUCTIONS PAYABLE HISTORY ────────────────────────────────────────
+  // Same pool and as-of-today rule as getCurrentPayrollPayable(), so its total is the figure on the hero card.
+  // Counted in centavos, per payroll month and kind.
+  const DED_KINDS = ['Workers Tithe', 'SSS', 'BOP', 'Decker', 'Other'];
+  function dedKindOf(k) {
+    const t = String(k || '').toLowerCase();
+    return t.includes('tithe') ? 'Workers Tithe' : (t.includes('sss') || t.includes('philhealth')) ? 'SSS' : t.includes('bop') ? 'BOP' : t.includes('decker') ? 'Decker' : 'Other';
+  }
+  function buildDeductionLedger() {
+    const cents = v => Math.round((parseFloat(v) || 0) * 100);
+    const zero = () => Object.fromEntries(DED_KINDS.map(k => [k, 0]));
+    const months = {}, total = { w: zero(), r: zero() };
+    let future = 0, unnamed = 0, mismatched = 0;
+    transactions.forEach(t => {
+      const held = cents(t.payrollDeductions);
+      if (!held && !t.isDeductionPayment) return;
+      if (!isEffectiveAsOfToday(t)) { future += held; return; }
+      const key = t.payrollMonth || String(t.date).slice(0, 7);
+      const m = months[key] = months[key] || { key, w: zero(), r: zero(), items: [] };
+      if (t.isDeductionPayment) {
+        const kind = dedKindOf(t.deductionKind), amt = cents(t.deductionPaymentAmount);
+        m.r[kind] += amt; total.r[kind] += amt;
+        m.items.push({ date: t.date, label: `Remitted: ${t.deductionKind || 'Other'}${t.desc ? ' - ' + t.desc : ''}`, parts: { [kind]: amt }, amount: -amt });
+        return;
+      }
+      const parts = {}; let named = 0;
+      DED_KINDS.forEach(k => { const c = cents((t.ded || {})[k]); if (c) { parts[k] = c; named += c; } });
+      // Payroll before 2026-08-25 did not name Decker/BOP (see unnamedPayrollDeduction() in expenses.html - same guess).
+      const gap = held - named;
+      let flag = '';
+      if (gap > 0) { const k = t.role === 'Pastor' ? 'BOP' : 'Decker'; parts[k] = (parts[k] || 0) + gap; unnamed += gap; flag = `₱${fmt(gap / 100)} had no name, shown as ${k}`; }
+      if (gap < 0) { parts.Other = (parts.Other || 0) + gap; mismatched++; flag = 'deductions do not match net pay'; }
+      DED_KINDS.forEach(k => { m.w[k] += parts[k] || 0; total.w[k] += parts[k] || 0; });
+      m.items.push({ date: t.date, label: `Withheld: ${t.role || t.payee || 'Payroll'} - ${t.payrollParticulars || t.sub || ''}`, parts, amount: held, flag });
+    });
+    const sum = o => DED_KINDS.reduce((s, k) => s + o[k], 0);
+    let running = 0;
+    const rows = Object.values(months).sort((a, b) => a.key.localeCompare(b.key)).map(m => {
+      const w = sum(m.w), r = sum(m.r); running += w - r;
+      m.items.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      return { ...m, withheld: w, remitted: r, running };
+    });
+    return { rows, total, withheld: sum(total.w), remitted: sum(total.r), future, unnamed, mismatched };
+  }
+  function toggleDedMonth(i) {
+    const el = document.getElementById('ded-items-' + i);
+    if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+  }
+  function renderDeductionLedger() {
+    const box = document.getElementById('deduction-ledger-body');
+    const L = buildDeductionLedger();
+    const peso = c => `${c < 0 ? '-' : ''}₱${fmt(Math.abs(c) / 100)}`;
+    if (!L.rows.length) { box.innerHTML = '<div class="empty-trans">No payroll deductions recorded yet.</div>'; return; }
+    const gapHtml = c => c > 0 ? `<span class="held">${peso(c)}</span>` : c < 0 ? `<span class="over">over ${peso(-c)}</span>` : '<span class="ok">₱0.00</span>';
+    const label = k => { const [y, m] = k.split('-').map(Number); return m ? new Date(y, m - 1, 1).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' }) : k; };
+    const net = L.withheld - L.remitted;
+    const over = DED_KINDS.filter(k => L.total.r[k] > L.total.w[k]);
+    const notes = [];
+    if (over.length) notes.push(`Mas malaki ang na-remit kaysa na-withhold sa <strong>${over.join(', ')}</strong>. Binabawasan nito ang kabuuang payable, kaya mukhang kulang ang ibang deductions.`);
+    if (net < 0) notes.push(`Negative ang kabuuan (${peso(net)}), kaya ₱0.00 ang ipinapakita sa itaas ng page.`);
+    if (L.unnamed) notes.push(`${peso(L.unnamed)} ng lumang payroll ang walang pangalan ang deduction; ipinapalagay na BOP (Pastor) o Decker (iba pa).`);
+    if (L.mismatched) notes.push(`${L.mismatched} payroll record ang hindi tugma ang deductions sa net pay. Buksan ang buwan para makita.`);
+    if (L.future) notes.push(`Hindi pa kasama ang ${peso(L.future)} mula sa payroll na lampas ngayong araw ang petsa.`);
+    box.innerHTML = `
+      <div style="overflow-x:auto;"><table class="ded-table">
+        <tr><th>Deduction</th><th>Withheld</th><th>Remitted</th><th>Outstanding</th></tr>
+        ${DED_KINDS.filter(k => L.total.w[k] || L.total.r[k]).map(k => `<tr><td>${k}</td><td>${peso(L.total.w[k])}</td><td>${peso(L.total.r[k])}</td><td>${gapHtml(L.total.w[k] - L.total.r[k])}</td></tr>`).join('')}
+        <tr style="font-weight:700;"><td>Total</td><td>${peso(L.withheld)}</td><td>${peso(L.remitted)}</td><td>${gapHtml(net)}</td></tr>
+      </table></div>
+      ${notes.length ? `<div class="ded-note warn">${notes.join('<br>')}</div>` : ''}
+      <div class="ded-note"><strong>By payroll month</strong> - bawat deduction: na-withhold / na-remit. Pindutin ang buwan para makita ang bawat record.</div>
+      <div style="overflow-x:auto;"><table class="ded-table">
+        <tr><th>Month</th>${DED_KINDS.map(k => `<th>${k}</th>`).join('')}<th>Month net</th><th>Running balance</th></tr>
+        ${L.rows.map((m, i) => `
+        <tr class="ded-month" onclick="toggleDedMonth(${i})"><td>▸ ${escapeHtml(label(m.key))}</td>
+          ${DED_KINDS.map(k => m.w[k] || m.r[k] ? `<td>${peso(m.w[k])} / ${peso(m.r[k])}<br>${gapHtml(m.w[k] - m.r[k])}</td>` : '<td style="color:#bbb;">-</td>').join('')}
+          <td>${gapHtml(m.withheld - m.remitted)}</td><td><strong>${peso(m.running)}</strong></td></tr>
+        <tr id="ded-items-${i}" style="display:none;"><td colspan="${DED_KINDS.length + 3}" style="background:#fafafa;text-align:left;white-space:normal;">
+          ${m.items.map(x => `<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #f0f0f0;">
+            <span>${escapeHtml(String(x.date).slice(0, 10))} · ${escapeHtml(x.label)}<br><span style="color:#888;">${DED_KINDS.filter(k => x.parts[k]).map(k => `${k} ${peso(x.parts[k])}`).join(', ')}${x.flag ? ` · <span class="over">${escapeHtml(x.flag)}</span>` : ''}</span></span>
+            <strong style="white-space:nowrap;color:${x.amount < 0 ? '#1e8449' : '#b03a2e'};">${x.amount < 0 ? '-' : '+'}${peso(Math.abs(x.amount))}</strong></div>`).join('')}
+        </td></tr>`).join('')}
+      </table></div>`;
   }
 
   // ── DOLLAR ACCOUNT (US$) ──────────────────────────────────────────────
@@ -1821,6 +2052,10 @@ function budgetedIncomeForMonth(month) {
     const header = document.getElementById('detail-header');
     if(header) header.className = 'detail-header ' + acc.cls;
     
+    const tools = document.getElementById('fund-tools');
+    tools.style.display = acc.custom ? 'block' : 'none';
+    tools.innerHTML = acc.custom ? `Reserved fund. Kasama sa Total Church Funds, pero hindi sa Available Operating Cash.${canManageFinancials ? `<br>
+      <button onclick="transferToFund('${escapeHtml(acc.id)}')">Transfer into this fund</button><button onclick="renameCustomFund('${escapeHtml(acc.id)}')">Rename</button><button onclick="removeCustomFund('${escapeHtml(acc.id)}')">Remove</button>` : ''}` : '';
     document.getElementById('d-icon').textContent      = acc.icon;
     document.getElementById('d-name').textContent      = acc.name;
     document.getElementById('d-balance').textContent   = '₱' + fmt(acc.balance);
@@ -2135,6 +2370,7 @@ function budgetedIncomeForMonth(month) {
   function openModal(id) {
     if (id==='begin-modal') openBeginModal();
     if (id==='deduction-payment-modal') prepareDeductionPaymentModal();
+    if (id==='deduction-history-modal') renderDeductionLedger();
     if (id==='cash-control-modal') prepareCashControlModal();
     if (id==='cash-forecast-modal') renderCashForecastModalBody();
     populateSelects();
@@ -2143,7 +2379,7 @@ function budgetedIncomeForMonth(month) {
   function closeModal(id) { document.getElementById(id).classList.remove('active'); }
   
   function populateSelects() {
-    const opts = ACCOUNTS.map(a=>`<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+    const opts = ACCOUNTS.map(a=>`<option value="${a.id}">${a.icon} ${escapeHtml(a.name)}</option>`).join('');
     ['add-account','transfer-from','transfer-to','withdraw-account','deduction-account'].forEach(id=>{ 
         const el = document.getElementById(id);
         if(el) el.innerHTML=opts; 
@@ -2157,10 +2393,10 @@ function openBeginModal() {
       list.innerHTML = ACCOUNTS.map(a => `
         <div class="begin-item">
           <div class="b-icon">${a.icon}</div>
-          <div class="b-name">${a.name}</div>
+          <div class="b-name">${escapeHtml(a.name)}</div>
           <input type="number" id="beg-${a.id}" value="${a.beginning || 0}" step="0.01">
           <label class="b-check" title="Include in General Fund beginning balance on Print Report">
-            <input type="checkbox" id="beg-inc-${a.id}" ${a.includedInGeneralFund !== false ? 'checked' : ''}>
+            <input type="checkbox" id="beg-inc-${a.id}" ${a.includedInGeneralFund !== false ? 'checked' : ''} ${a.custom ? 'disabled' : ''}>
             Print
           </label>
         </div>
@@ -2189,7 +2425,7 @@ function openBeginModal() {
       accounts: begData,
       generalFundAccounts,
       total: totalBeginning
-    });
+    }, { merge: true }); // merge: customFunds lives in the same document
 
     showToast("Beginning Balances Saved!");
     closeModal('begin-modal');
