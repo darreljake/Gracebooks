@@ -209,6 +209,8 @@
     .ded-table tr.ded-month { cursor:pointer; }
     .ded-table tr.ded-month:hover { background:#fdf6f6; }
     .ded-table .held { color:#b03a2e; font-weight:700; } .ded-table .over { color:#8a6d00; font-weight:700; } .ded-table .ok { color:#1e8449; }
+    .ded-btn { border:none; background:#e8ecf1; color:#1a5276; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:600; cursor:pointer; font-family:'Poppins',sans-serif; margin:5px 6px 0 0; }
+    .ded-btn.del { color:#c0392b; }
     .ded-note { font-size:12px; color:#555; line-height:1.5; margin:10px 0; } .ded-note.warn { background:#fff8e1; border:1px solid #f0dca0; border-radius:8px; padding:10px 12px; }
     .account-card.dollar      { background:linear-gradient(135deg,#0b5345,#1d8348); }
 
@@ -1260,6 +1262,7 @@ function budgetedIncomeForMonth(month) {
   }
 
   function render() {
+    if (document.getElementById('deduction-history-modal').classList.contains('active')) renderDeductionLedger();
     renderHero();
     renderCashControl();
     renderAccounts();
@@ -1838,7 +1841,7 @@ function budgetedIncomeForMonth(month) {
       if (t.isDeductionPayment) {
         const kind = dedKindOf(t.deductionKind), amt = cents(t.deductionPaymentAmount);
         m.r[kind] += amt; total.r[kind] += amt;
-        m.items.push({ date: t.date, label: `Remitted: ${t.deductionKind || 'Other'}${t.desc ? ' - ' + t.desc : ''}`, parts: { [kind]: amt }, amount: -amt });
+        m.items.push({ id: t.id, remit: true, date: t.date, label: `Remitted: ${t.deductionKind || 'Other'}${t.desc ? ' - ' + t.desc : ''}`, parts: { [kind]: amt }, amount: -amt });
         return;
       }
       const parts = {}; let named = 0;
@@ -1849,7 +1852,7 @@ function budgetedIncomeForMonth(month) {
       if (gap > 0) { const k = t.role === 'Pastor' ? 'BOP' : 'Decker'; parts[k] = (parts[k] || 0) + gap; unnamed += gap; flag = `₱${fmt(gap / 100)} had no name, shown as ${k}`; }
       if (gap < 0) { parts.Other = (parts.Other || 0) + gap; mismatched++; flag = 'deductions do not match net pay'; }
       DED_KINDS.forEach(k => { m.w[k] += parts[k] || 0; total.w[k] += parts[k] || 0; });
-      m.items.push({ date: t.date, label: `Withheld: ${t.role || t.payee || 'Payroll'} - ${t.payrollParticulars || t.sub || ''}`, parts, amount: held, flag });
+      m.items.push({ id: t.id, date: t.date, label: `Withheld: ${t.role || t.payee || 'Payroll'} - ${t.payrollParticulars || t.sub || ''}`, parts, amount: held, flag });
     });
     const sum = o => DED_KINDS.reduce((s, k) => s + o[k], 0);
     let running = 0;
@@ -1860,9 +1863,44 @@ function budgetedIncomeForMonth(month) {
     });
     return { rows, total, withheld: sum(total.w), remitted: sum(total.r), future, unnamed, mismatched };
   }
-  function toggleDedMonth(i) {
+  const openDedMonths = new Set(); // kept across re-renders (every save redraws the history)
+  function toggleDedMonth(key, i) {
     const el = document.getElementById('ded-items-' + i);
-    if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+    if (!el) return;
+    if (openDedMonths.has(key)) openDedMonths.delete(key); else openDedMonths.add(key);
+    el.style.display = openDedMonths.has(key) ? '' : 'none';
+  }
+
+  // Corrections made from the history: the payment form opens on top, and closing it brings the history back.
+  let returnToDedHistory = false;
+  function editRemittanceFromHistory(id) {
+    if (!canManageFinancials) return;
+    closeModal('deduction-history-modal');
+    returnToDedHistory = true;
+    startDeductionPaymentEdit(id);
+  }
+  function addRemittanceFromHistory(month) {
+    if (!canManageFinancials) return;
+    closeModal('deduction-history-modal');
+    returnToDedHistory = true;
+    openModal('deduction-payment-modal');
+    document.getElementById('deduction-month').value = month;
+  }
+  async function deleteRemittance(id) {
+    const t = fbExpenses.find(x => x.id === id && x.isDeductionPayment);
+    if (!t || !canManageFinancials) return;
+    const what = `${t.deductionKind || 'Other'} remittance of ₱${fmt(t.deductionPaymentAmount)} (${String(t.date).slice(0, 10)})`;
+    if (!confirm(`Delete the ${what}?\n\nThe amount returns to the source account and to Deductions Payable.`)) return;
+    try {
+      const ref = db.collection('expenses').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists || snap.data().type !== 'deduction-payment') { showToast('Deduction payment not found.'); return; }
+      const before = snap.data();
+      await ref.delete();
+      await writeDeductionPaymentAuditLog('deduction_payment_deleted', id, before, null, `Deleted ${what} for ${before.payrollMonth || ''}`)
+        .catch(err => console.error('Audit log failed', err));
+      showToast('Remittance deleted.');
+    } catch (err) { console.error(err); showToast('Could not delete the remittance.'); }
   }
   function renderDeductionLedger() {
     const box = document.getElementById('deduction-ledger-body');
@@ -1890,13 +1928,16 @@ function budgetedIncomeForMonth(month) {
       <div style="overflow-x:auto;"><table class="ded-table">
         <tr><th>Month</th>${DED_KINDS.map(k => `<th>${k}</th>`).join('')}<th>Month net</th><th>Running balance</th></tr>
         ${L.rows.map((m, i) => `
-        <tr class="ded-month" onclick="toggleDedMonth(${i})"><td>▸ ${escapeHtml(label(m.key))}</td>
+        <tr class="ded-month" onclick="toggleDedMonth('${escapeHtml(m.key)}', ${i})"><td>▸ ${escapeHtml(label(m.key))}</td>
           ${DED_KINDS.map(k => m.w[k] || m.r[k] ? `<td>${peso(m.w[k])} / ${peso(m.r[k])}<br>${gapHtml(m.w[k] - m.r[k])}</td>` : '<td style="color:#bbb;">-</td>').join('')}
           <td>${gapHtml(m.withheld - m.remitted)}</td><td><strong>${peso(m.running)}</strong></td></tr>
-        <tr id="ded-items-${i}" style="display:none;"><td colspan="${DED_KINDS.length + 3}" style="background:#fafafa;text-align:left;white-space:normal;">
+        <tr id="ded-items-${i}" style="${openDedMonths.has(m.key) ? '' : 'display:none;'}"><td colspan="${DED_KINDS.length + 3}" style="background:#fafafa;text-align:left;white-space:normal;">
           ${m.items.map(x => `<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #f0f0f0;">
-            <span>${escapeHtml(String(x.date).slice(0, 10))} · ${escapeHtml(x.label)}<br><span style="color:#888;">${DED_KINDS.filter(k => x.parts[k]).map(k => `${k} ${peso(x.parts[k])}`).join(', ')}${x.flag ? ` · <span class="over">${escapeHtml(x.flag)}</span>` : ''}</span></span>
+            <span>${escapeHtml(String(x.date).slice(0, 10))} · ${escapeHtml(x.label)}<br><span style="color:#888;">${DED_KINDS.filter(k => x.parts[k]).map(k => `${k} ${peso(x.parts[k])}`).join(', ')}${x.flag ? ` · <span class="over">${escapeHtml(x.flag)}</span>` : ''}</span>${canManageFinancials ? `<br>${x.remit
+              ? `<button class="ded-btn" onclick="editRemittanceFromHistory('${escapeHtml(x.id)}')">Edit</button><button class="ded-btn del" onclick="deleteRemittance('${escapeHtml(x.id)}')">Delete</button>`
+              : `<button class="ded-btn" onclick="window.location.href='expenses.html?edit=${encodeURIComponent(x.id)}'">Edit payroll in Expenses</button>`}` : ''}</span>
             <strong style="white-space:nowrap;color:${x.amount < 0 ? '#1e8449' : '#b03a2e'};">${x.amount < 0 ? '-' : '+'}${peso(Math.abs(x.amount))}</strong></div>`).join('')}
+          ${canManageFinancials ? `<button class="ded-btn" onclick="addRemittanceFromHistory('${escapeHtml(m.key)}')">➕ Record remittance for this month</button>` : ''}
         </td></tr>`).join('')}
       </table></div>`;
   }
@@ -2376,7 +2417,10 @@ function budgetedIncomeForMonth(month) {
     populateSelects();
     document.getElementById(id).classList.add('active');
   }
-  function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+  function closeModal(id) {
+    document.getElementById(id).classList.remove('active');
+    if (id === 'deduction-payment-modal' && returnToDedHistory) { returnToDedHistory = false; openModal('deduction-history-modal'); }
+  }
   
   function populateSelects() {
     const opts = ACCOUNTS.map(a=>`<option value="${a.id}">${a.icon} ${escapeHtml(a.name)}</option>`).join('');

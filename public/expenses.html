@@ -1416,7 +1416,18 @@
       db.collection('expenses').orderBy('postedAt', 'desc').get().then(snap => {
           allExpenseRecords = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
           applyFilters();
+          openRequestedEdit();
       });
+  }
+
+  // expenses.html?edit=<id> (Financial Overview > Deductions Payable History) opens that record once.
+  function openRequestedEdit() {
+      const url = new URL(window.location.href);
+      const id = url.searchParams.get('edit');
+      if (!id) return;
+      url.searchParams.delete('edit');
+      window.history.replaceState(null, '', url);
+      startExpenseEdit(id);
   }
 
   function applyFilters() {
