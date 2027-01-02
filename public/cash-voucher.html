@@ -1222,6 +1222,7 @@
 
     document.getElementById('voucher-account').value = voucher.account || '';
     document.getElementById('voucher-date').value = voucher.date || todayStr();
+    ensureFundOption('voucher-fund', voucher.fund);
     document.getElementById('voucher-fund').value = voucher.fund || '';
     document.getElementById('voucher-purpose').value = voucher.purpose || '';
     setParticularsRows(voucher.particulars || []);
@@ -1467,6 +1468,7 @@
           prefillExpenseId = qpExpenseId;
           document.getElementById('voucher-account').value = exp.category || exp.sub || '';
           document.getElementById('voucher-date').value = exp.date || todayStr();
+          ensureFundOption('voucher-fund', exp.payment);
           document.getElementById('voucher-fund').value = exp.payment || '';
           setParticularsRows([{ description: exp.sub || exp.category || 'Expense', amount: Number(exp.amount || 0) }]);
           document.getElementById('voucher-purpose').value = exp.notes || '';
@@ -1513,7 +1515,23 @@
 
   /* ================= Init ================= */
 
+  // Funds created in Financial Overview > New Fund (settings/beginningBalances.customFunds) join the Source of Fund list.
+  // copied between expenses / cash-voucher - keep in step.
+  let customFundNames = {};
+  function ensureFundOption(selectId, id) {
+    const sel = document.getElementById(selectId);
+    if (!sel || !String(id || '').startsWith('fund-') || [...sel.options].some(o => o.value === id)) return;
+    sel.add(new Option('🗂️ ' + (customFundNames[id] || 'Fund'), id));
+  }
+  async function loadCustomFunds(selectId) {
+    try {
+      const doc = await db.collection('settings').doc('beginningBalances').get();
+      ((doc.exists && doc.data().customFunds) || []).forEach(f => { customFundNames[f.id] = f.name; ensureFundOption(selectId, f.id); });
+    } catch (e) { console.warn('Custom funds unavailable', e && e.message); }
+  }
+
   async function loadVoucherSettings() {
+    await loadCustomFunds('voucher-fund');
     try {
       const doc = await db.collection('settings').doc('voucherSettings').get();
       voucherSettings = doc.exists ? doc.data() : {};

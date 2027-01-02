@@ -445,6 +445,13 @@
       { id:'mission', name:'Mission Fund' },
       { id:'investment', name:'Investments/TD' }
     ];
+    // Funds the Treasurer created in Financial Overview (settings/beginningBalances.customFunds): always restricted.
+    // copied between print-report / council-dashboard / member-report - keep in step.
+    function addCustomFunds(list) {
+      (Array.isArray(list) ? list : []).forEach(f => {
+        if (f && f.id && !FINANCIAL_ACCOUNTS.some(a => a.id === f.id)) FINANCIAL_ACCOUNTS.push({ id: f.id, name: f.name || 'Fund' });
+      });
+    }
     let incomeData = [], expenseData = [], allIncomeData = [], allExpenseData = [], obligationsData = [], attendanceData = [];
     let beginningAccounts = {}, generalFundAccounts = {};
 
@@ -484,7 +491,7 @@
       const raw = String(value || '').trim();
       return FINANCIAL_ACCOUNTS.some(a => a.id === raw) ? raw : '';
     }
-    function isGeneralFundAccount(id) { return generalFundAccounts[id] !== false; }
+    function isGeneralFundAccount(id) { return !String(id).startsWith('fund-') && generalFundAccounts[id] !== false; }
     function getIncomeAccountId(d) {
       const explicit = normalizeAccountId(d.targetAccId) || normalizeAccountId(d.targetAccount);
       if (explicit) return explicit;
@@ -638,7 +645,7 @@
         const endingBalance = months[months.length - 1] || 0;
         return `
           <tr>
-            <td>${account.name}</td>
+            <td>${escapeHtml(account.name)}</td>
             ${months.map(value => `<td>${value ? shortMoney(value) : '-'}</td>`).join('')}
             <td>${peso(endingBalance)}</td>
           </tr>`;
@@ -921,6 +928,7 @@
       if (settingsSnap.exists) {
         beginningAccounts = settingsSnap.data().accounts || {};
         generalFundAccounts = settingsSnap.data().generalFundAccounts || {};
+        addCustomFunds(settingsSnap.data().customFunds);
       }
       allIncomeData = incomeSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(d => !d.isSpecialProject);
       incomeData = allIncomeData.filter(d => {
@@ -1123,7 +1131,7 @@
           <div class="table-wrap">
             <table>
               <thead><tr><th>Account</th><th>Balance</th></tr></thead>
-              <tbody>${FINANCIAL_ACCOUNTS.map(a => `<tr><td>${a.name}</td><td>${peso(accountBalances[a.id] || 0)}</td></tr>`).join('')}</tbody>
+              <tbody>${FINANCIAL_ACCOUNTS.map(a => `<tr><td>${escapeHtml(a.name)}</td><td>${peso(accountBalances[a.id] || 0)}</td></tr>`).join('')}</tbody>
               <tfoot><tr><td>Total Financial Overview</td><td>${peso(accountTotal)}</td></tr></tfoot>
             </table>
           </div>`)}

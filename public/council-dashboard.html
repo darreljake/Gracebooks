@@ -730,6 +730,13 @@
     { id:'mission',    name:'Mission Fund' },
     { id:'investment', name:'Investments/TD' }
   ];
+  // Funds the Treasurer created in Financial Overview (settings/beginningBalances.customFunds): always restricted.
+  // copied between print-report / council-dashboard / member-report - keep in step.
+  function addCustomFunds(list) {
+    (Array.isArray(list) ? list : []).forEach(f => {
+      if (f && f.id && !FINANCIAL_ACCOUNTS.some(a => a.id === f.id)) FINANCIAL_ACCOUNTS.push({ id: f.id, name: f.name || 'Fund' });
+    });
+  }
 
   // Module-level basis state, named exactly as in print-report.html so the copied helpers below
   // can stay verbatim. applyBasis() (re)builds it from the raw one-time reads.
@@ -821,7 +828,7 @@
   // The Building Fund is ALWAYS a restricted fund in this statement, whatever the Treasurer's
   // per-account "General Fund" setting says. Every other account follows the setting.
   function isGeneralFundAccount(id) {
-    if (id === 'building') return false;
+    if (id === 'building' || String(id).startsWith('fund-')) return false; // 'fund-...' = a fund created in Financial Overview
     return generalFundAccounts[id] !== false;
   }
   // Building Fund money = explicit 'building' account, or category/type text naming the Building Fund.
@@ -1253,6 +1260,7 @@
   function applyBasis(raw) {
     beginningAccounts = (raw.beginning && raw.beginning.accounts) || {};
     generalFundAccounts = (raw.beginning && raw.beginning.generalFundAccounts) || {};
+    addCustomFunds(raw.beginning && raw.beginning.customFunds);
     accountOrder = raw.structure || { income: [], expense: [] };
     obligationsData = raw.obligations || [];
     liquidationItemizedById = null;

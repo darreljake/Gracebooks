@@ -74,6 +74,7 @@ Full detail for each feature lives in **`FEATURE-NOTES.md`** (one section per he
 - Income Log - viewing, editing and deleting income entries (`income-log.html`)
 - Cash Vouchers
 - Count Sheets
+- Created funds and Deductions Payable History (`financial-overview.html`)
 - Dollar Account (`financial-overview.html`)
 - Council Dashboard (`council-dashboard.html`)
 - Budget vs Actual — Cash Budget tab (`budget-vs-actual.html`)

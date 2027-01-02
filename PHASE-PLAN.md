@@ -965,3 +965,8 @@ Status: Done (code side); deploys with the push to main (hosting + **firestore.r
 - **Budget Wizard:** new "Basis ng bawat amount" tab and one-sheet printout (last year's budget and actual, average, how computed, why, computed amount, rounded budget); "Round off to" in the toolbar (default ₱100); formal line descriptions generated from each line's name; the wizard scrolls as one page on a phone.
 - **Financial Overview:** separate US$ Dollar Account (`dollarEntries`, new Firestore rule), never added to a peso total; included in the saved version.
 - Print Report unchanged. Details in `FEATURE-NOTES.md`.
+
+## Created funds + Deductions Payable History (2027-01-02)
+- **Financial Overview:** the Treasurer can create reserve funds (e.g. an annuity paid out years later), filled by Transfer and paid from Expenses / Cash Voucher; always restricted in Print Report, Council Dashboard and Member Report. New "History" for Deductions Payable by kind, payroll month and record.
+- Print Report's table is unchanged when no fund was created (compared for two months and the annual statement). Details in `FEATURE-NOTES.md`.
+- **Open:** the "Add Funds" and "Withdraw" buttons call functions that do not exist.
