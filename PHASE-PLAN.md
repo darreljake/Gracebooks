@@ -970,3 +970,7 @@ Status: Done (code side); deploys with the push to main (hosting + **firestore.r
 - **Financial Overview:** the Treasurer can create reserve funds (e.g. an annuity paid out years later), filled by Transfer and paid from Expenses / Cash Voucher; always restricted in Print Report, Council Dashboard and Member Report. New "History" for Deductions Payable by kind, payroll month and record.
 - Print Report's table is unchanged when no fund was created (compared for two months and the annual statement). Details in `FEATURE-NOTES.md`.
 - **Open:** the "Add Funds" and "Withdraw" buttons call functions that do not exist.
+
+## Print Report: Detailed and Summarized annual versions (2027-01-02)
+- Annual Report has a Version select. Detailed (default) is the statement as it was; Summarized drops the bracketed notes and detail rows and shows one line per budgeted expense category, keeping the pastor/deaconess/staff breakdown and the Miscellaneous list.
+- Verified with a stubbed Firestore in Playwright: Detailed annual, monthly and review mode are byte-identical to the previous version; the Summarized totals match Detailed. Details in `FEATURE-NOTES.md`.

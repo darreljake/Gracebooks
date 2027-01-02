@@ -361,6 +361,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       /* Never break immediately after a section header or bold category row */
       .section-header   { break-after: avoid; page-break-after: avoid; }
       .bold-row, .main-cat-row { break-after: avoid; page-break-after: avoid; }
+      .main-cat-row.cat-only { break-after: auto; page-break-after: auto; } /* Summarized annual: nothing listed under it */
       /* Never orphan a sub-row from its parent category */
       .fs-table tr      { break-inside: avoid; page-break-inside: avoid; }
       /* Keep signature block together on one page */
@@ -618,6 +619,13 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
         <option value="6">July</option><option value="7">August</option>
         <option value="8">September</option><option value="9">October</option>
         <option value="10">November</option><option value="11">December</option>
+      </select>
+    </div>
+    <div id="annual-version-control" style="display:none;">
+      <label for="sel-annual-version">Version</label><br>
+      <select id="sel-annual-version" onchange="render()">
+        <option value="detailed">Detailed</option>
+        <option value="summary">Summarized</option>
       </select>
     </div>
     <div id="special-project-control" style="display:none;">
@@ -1262,6 +1270,38 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     return out;
   }
 
+  // ── Annual "Summarized" version ─────────────────────────────────────────
+  // Presentation only: same groups, totals and budget columns as Detailed.
+  function isAnnualSummary() {
+    return reportType === 'annual' && !initialReviewRequested && document.getElementById('sel-annual-version').value === 'summary';
+  }
+  // A Miscellaneous label without its "(...)" parts. When nothing specific is
+  // left outside them ("Others (Pamasko)"), only the brackets are dropped.
+  function summaryMiscLabel(label) {
+    const text = String(label || '');
+    const stripped = text.replace(/\([^()]*\)/g, ' ').replace(/\([^)]*$/, ' ').replace(/\s+/g, ' ').replace(/ ([,;:.])/g, '$1').trim();
+    return cleanMiscLabel(stripped) ? stripped : text.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // Income Miscellaneous group with lines that now read the same combined.
+  function summaryMiscGroup(g) {
+    const out = { t: g.t, s: {}, sLabels: {} };
+    Object.keys(g.s).forEach(k => {
+      const label = summaryMiscLabel(g.sLabels[k] || k);
+      const key = normalizeGroupKey(label);
+      if (!out.s[key]) { out.s[key] = { t: 0, m: {}, ids: {}, cnt: 0, entries: [] }; out.sLabels[key] = label; }
+      out.s[key].t += g.s[k].t;
+      out.s[key].cnt += g.s[k].cnt;
+      out.s[key].entries.push(...g.s[k].entries);
+    });
+    return out;
+  }
+  // Pastor / Deaconess / paid staff categories keep their breakdown in the
+  // Summarized version; every other budgeted category is one line.
+  function isStaffExpenseMain(main, group) {
+    return /pastor|deaconess|clergy|personnel|paid staff|salar/i.test(main)
+      || Object.values(group.subEntries || {}).some(list => list.some(d => d.isPayrollGenerated));
+  }
+
   // Adds `amt` to a Miscellaneous-style group keyed by the case/whitespace
   // -insensitive form of `label`, recording the first-seen label as the
   // group's display text. `bucket.totals` maps normalized key -> amount,
@@ -1573,6 +1613,8 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     if (activeBtn) activeBtn.classList.add('active');
     document.getElementById('month-control').style.display = type === 'monthly' ? 'block' : 'none';
     document.getElementById('special-project-control').style.display = type === 'special-project' ? 'block' : 'none';
+    // The review preview always shows the Detailed version: each line must be there to click.
+    document.getElementById('annual-version-control').style.display = type === 'annual' && !initialReviewRequested ? 'block' : 'none';
     document.getElementById('sel-member-sort').closest('div').style.display = type === 'special-project' ? 'none' : 'block';
     render();
   }
@@ -1835,6 +1877,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
   // ── CORE REPORT GENERATION ───────────────────────────────────────────────
   function generateReportHTML(year, month, isAnnual) {
+    const summary = isAnnual && isAnnualSummary();
     if (reviewMode) { reviewIncLineEntries = {}; reviewExpLineEntries = {}; reviewRestrictedEntries = {}; }
     const targetDate = isAnnual ? new Date(year, 0, 1) : new Date(year, month, 1);
     const periodEndDate = isAnnual ? new Date(year, 11, 31, 23, 59, 59) : new Date(year, month + 1, 0, 23, 59, 59);
@@ -2485,10 +2528,10 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     });
 
     sortedIncMainKeys.forEach(main => {
-      const g = incGroups[main];
+      const isMisc = main === MISC_MAIN || main === PT_INC_MAIN; // pass-through lines are labelled and shown without a budget like Miscellaneous
+      const g = summary && isMisc ? summaryMiscGroup(incGroups[main]) : incGroups[main];
       if (g.t === 0) return;
 
-      const isMisc = main === MISC_MAIN || main === PT_INC_MAIN; // pass-through lines are labelled and shown without a budget like Miscellaneous
       incRows += `
         <tr class="main-cat-row">
           <td class="col-desc indent-1" style="font-weight:bold;">${escapeHtml(main)}</td>
@@ -2496,7 +2539,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <td class="col-main">₱ ${fmt(g.t)}</td>
           ${budgetCellsHtml(incBudgetMainTotals[main], (ytdIncGroups[main] || {}).t || 0, false, isMisc)}
         </tr>`;
-      if (main === MISC_MAIN) {
+      if (main === MISC_MAIN && !summary) {
         incRows += `
         <tr>
           <td class="col-desc indent-2 misc-note" colspan="${COLSPAN - 1}">Items not in the approved budget — consider adding a budget line.</td>
@@ -2542,6 +2585,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
         // this is a no-op there and the generated HTML is unchanged.
         const incLineKey = 'inc|' + main + '|' + subKey;
         if (reviewMode) reviewIncLineEntries[incLineKey] = g.s[subKey].entries;
+        if (summary) entryCountHtml = '';
         const incReviewAttrs = reviewMode ? ` class="review-line" data-rk="${escapeAttr(incLineKey)}" onclick="toggleReviewPanel(this)"` : '';
         const incReviewClip = reviewMode ? ` <span class="review-only review-clip" data-export-skip="1">📎 ${g.s[subKey].cnt}</span>` : '';
         incRows += `
@@ -2590,7 +2634,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           const generalEntries = incEntries.filter(d => !isListedPayerName(resolveMemberName(d)));
           buildGeneralIncomeRows(generalEntries, subLabel, incSundayLine, isMisc)
             .forEach(r => { incRows += incDetailRow(r.label, r.amt); });
-        } else if (incGeneralOnly && !incSundayLine) {
+        } else if (incGeneralOnly && !incSundayLine && !summary) {
           // Up to 8 specific-detail rows (rest under Others); Sunday lines stay count-only.
           buildAnnualGeneralRows(incEntries, subLabel).forEach(r => { incRows += incDetailRow(r.label, r.amt); });
         }
@@ -2741,14 +2785,16 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     sortedExpMainKeys.forEach(main => {
       const g = expGroups[main];
       const isMiscExp = main === MISC_MAIN || main === PT_EXP_MAIN; // pass-through lines: no budget, labelled like Miscellaneous
+      const categoryOnly = summary && !isMiscExp && !isStaffExpenseMain(main, g);
       expRows += `
-        <tr class="main-cat-row">
+        <tr class="main-cat-row${categoryOnly ? ' cat-only' : ''}">
           <td class="col-desc indent-1" style="font-weight: bold;">${escapeHtml(main)}</td>
           <td class="col-sub"></td>
           <td class="col-main">₱ ${fmt(g.total)}</td>
           ${budgetCellsHtml(expBudgetMainTotals[main], (ytdExpGroups[main] || {}).total || 0, true, isMiscExp)}
         </tr>`;
-      if (main === MISC_MAIN) {
+      if (categoryOnly) return;
+      if (main === MISC_MAIN && !summary) {
         expRows += `
         <tr>
           <td class="col-desc indent-2 misc-note" colspan="${COLSPAN - 1}">Items not in the approved budget — consider adding a budget line.</td>
@@ -2781,8 +2827,9 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
         const subLabel = g.subLabels[subKey] || subKey;
         // A Miscellaneous label is free text and shown whole: never split at
         // " - " into a sub-category plus a detail row.
-        const parts = (main === MISC_MAIN || main === PT_EXP_MAIN) ? { subCategory: subLabel, detail: '' } : getExpenseDisplayParts(main, subLabel);
-        let group = nestedSubs.find(item => item.subCategory === parts.subCategory);
+        const parts = isMiscExp ? { subCategory: summary ? summaryMiscLabel(subLabel) : subLabel, detail: '' } : getExpenseDisplayParts(main, subLabel);
+        let group = nestedSubs.find(item => item.subCategory === parts.subCategory
+          || (summary && isMiscExp && normalizeGroupKey(item.subCategory) === normalizeGroupKey(parts.subCategory)));
         if (!group) {
           group = { subCategory: parts.subCategory, total: 0, rows: [], count: 0, entries: [] };
           nestedSubs.push(group);
@@ -2806,6 +2853,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
         // Review mode only: see the income-side comment above.
         const expLineKey = 'exp|' + main + '|' + group.subCategory;
         if (reviewMode) reviewExpLineEntries[expLineKey] = group.entries;
+        if (summary) entryCountHtml = '';
         const expReviewAttrs = reviewMode ? ` class="review-line" data-rk="${escapeAttr(expLineKey)}" onclick="toggleReviewPanel(this)"` : '';
         const expReviewClip = reviewMode ? ` <span class="review-only review-clip" data-export-skip="1">📎 ${group.entries.length}</span>` : '';
         // Sub-category total now sits in col-main - the same column as the
@@ -2853,7 +2901,8 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
     // first, so the Finance Committee can weigh them for next year's budget.
     // Nested in one colspan cell like the Church Obligations table; the
     // unbudgeted-*-row classes let exportToExcel() pick it apart explicitly.
-    const unbudgetedBlockHtml = (isAnnual && unbudgetedItems.length)
+    // Left out of the Summarized version (the same lines are already under Miscellaneous).
+    const unbudgetedBlockHtml = (isAnnual && !summary && unbudgetedItems.length)
       ? `
           <tr class="spacer-row"><td colspan="${COLSPAN}"></td></tr>
           <tr class="section-header">
@@ -2931,7 +2980,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
           <div class="rpt-header-text">
             <div class="rpt-church-name">Tagaytay United Methodist Church</div>
             <div class="rpt-church-address">Maglabe Drive, Asisan, Tagaytay City</div>
-            <div class="rpt-title">Statement of Receipts and Disbursements</div>
+            <div class="rpt-title">${summary ? 'Summarized ' : ''}Statement of Receipts and Disbursements</div>
             <div class="rpt-period">${periodText}</div>
           </div>
         </div>
@@ -3520,7 +3569,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
       ? `For the Year ${year}`
       : `For the Month of ${MONTHS[month]} ${year}`;
     const filename = isAnnual
-      ? `Financial_Report_${year}.xlsx`
+      ? `Financial_Report_${year}${isAnnualSummary() ? '_Summarized' : ''}.xlsx`
       : `Financial_Report_${MONTHS[month]}_${year}.xlsx`;
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -3600,7 +3649,7 @@ try { if (window.self !== window.top && /[?&]review=1/.test(location.search)) do
 
     // Row 2: Report title
     merge(R, 0, R, 2);
-    cell(R, 0, 'Statement of Receipts and Disbursements', {
+    cell(R, 0, (isAnnualSummary() ? 'Summarized ' : '') + 'Statement of Receipts and Disbursements', {
       font: fontTitle, alignment: alignC
     });
     R++;
