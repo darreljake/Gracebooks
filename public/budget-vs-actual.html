@@ -620,6 +620,13 @@
   .wiz-table.wz-t .n { text-align: right; white-space: nowrap; }
   .wiz-table.wz-t tr.wz-group td { background: #f4f6f7; font-weight: 700; color: #1a5276; font-size: 12px; }
   .wiz-table.wz-t tr.wz-total td { background: #eaf2f8; font-weight: 700; }
+  .wiz-table.wz-t td.wz-sub { padding-left: 22px; }
+  .wz-edit { border: 0; background: none; cursor: pointer; font-size: 12px; padding: 0 2px; }
+  .wz-edit-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+  .wz-edit-box { background: #fff; border-radius: 10px; padding: 18px; width: 100%; max-width: 380px; max-height: 100%; overflow: auto; }
+  .wz-edit-box label { display: block; font-size: 12px; color: #666; margin: 10px 0 4px; }
+  .wz-edit-box input, .wz-edit-box select { width: 100%; box-sizing: border-box; }
+  .wz-edit-btns { display: flex; gap: 10px; margin-top: 12px; }
   .wz-src { display: block; font-size: 10px; font-weight: 500; color: #7f8c8d; text-transform: none; }
   .wz-sel { padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; font-family: 'Poppins'; font-size: 12px; max-width: 210px; }
   .wz-infl { width: 62px; padding: 5px 6px; border: 1px solid #ccc; border-radius: 6px; text-align: right; font-family: 'Poppins'; font-size: 12px; }
@@ -1266,12 +1273,12 @@
                 <span style="font-size: 12px; color: ${themeColor}; width: 15px; font-weight:700;">${isCollapsed ? '▶' : '▼'}</span>
                 <strong style="color: ${themeColor}; font-size: 15px; line-height: 1.2;">📁 ${g.main}</strong>
               </div>
-              <div onclick="event.stopPropagation()">
+              <div onclick="event.stopPropagation()" style="display:flex; align-items:center; gap:6px; white-space:nowrap;">
+                <strong style="color: ${themeColor}; margin-right:6px;">₱${fmt(groupTotal)}</strong>
                 <button class="btn-move" style="background:#fff; border:1px solid ${themeBorder};" onclick="shiftGroup('${type}', ${gIndex}, -1)">↑</button>
                 <button class="btn-move" style="background:#fff; border:1px solid ${themeBorder};" onclick="shiftGroup('${type}', ${gIndex}, 1)">↓</button>
               </div>
             </div>
-            <div style="margin-top: 5px; padding-left: 23px; font-weight: 700; color: ${themeColor};">Total: ₱${fmt(groupTotal)}</div>
           </div>
           <div style="padding: 10px; display: ${isCollapsed ? 'none' : 'block'};">`;
         
@@ -2409,74 +2416,100 @@
     const allKeys = new Set((accountOrder[type] || []).concat(Object.keys(budgets[type] || {})));
     if ([...allKeys].some(k => k !== oldKey && k.toLowerCase() === newKey.toLowerCase())) { alert(`May account nang "${newKey}". Pumili ng ibang pangalan.`); return; }
 
+    const done = await applyRenames(type, [[oldKey, newKey]], (nEntries, otherBudgets) => {
+      if (nEntries || otherBudgets.length) {
+        return confirm(`Papalitan ang "${oldKey}" ng "${newKey}".\n\n` +
+          `May ${nEntries} ${type === 'income' ? 'income' : 'expense'} entr${nEntries === 1 ? 'y' : 'ies'} na naka-record sa lumang pangalan` +
+          `${otherBudgets.length ? ` at ${otherBudgets.length} ibang taon na budget (${otherBudgets.map(d => d.id).join(', ')})` : ''}.\n\n` +
+          `OK = ilipat din sila sa bagong pangalan (recommended, para manatili sila sa line na ito sa reports; magbabago rin ang pangalan sa mga lumang report).\n` +
+          `Cancel = bagong pangalan para sa line lang; ang mga lumang entry ay lalabas bilang Miscellaneous (Unbudgeted).`);
+      }
+      return confirm(`Papalitan ang "${oldKey}" ng "${newKey}"?`) ? false : null;
+    });
+    if (!done) return;
+    if (done.carry && done.nEntries) { alert(`✅ Na-rename. ${done.nEntries} entr${done.nEntries === 1 ? 'y' : 'ies'} ang inilipat sa bagong pangalan - ire-reload ang page.`); location.reload(); return; }
+    renderSetupList();
+    renderAll();
+  }
+
+  // Moves budget lines to new keys (a renamed line, or every line of a renamed main category). `decide(nEntries,
+  // otherBudgets)` returns true = also move the entries and other years' budgets, false = the lines only, null = stop.
+  async function applyRenames(type, pairs, decide) {
+    const map = new Map(pairs);
+    const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
+    const olds = pairs.map(p => p[0]);
+    const label = pairs.length === 1 ? `"${pairs[0][0]}" to "${pairs[0][1]}"` : `${pairs.length} lines (${pairs.map(p => `"${p[0]}" to "${p[1]}"`).join(', ')})`;
+
     // Entries recorded under the old name (all years) and other years' budgets that use it.
     let incDocs = [], expDocs = [], otherBudgets = [];
     try {
-      if (type === 'income') {
-        incDocs = (await db.collection('income').where('budgetCategory', '==', oldKey).get()).docs;
-      } else {
-        const [a, b] = await Promise.all([
-          db.collection('expenses').where('category', '==', oldKey).get(),
-          db.collection('expenses').where('budgetCategory', '==', oldKey).get()
-        ]);
-        const seen = new Map(); a.docs.concat(b.docs).forEach(d => seen.set(d.id, d)); expDocs = [...seen.values()];
+      const seen = new Map();
+      for (const part of chunks(olds, 10)) {
+        const q = type === 'income'
+          ? [db.collection('income').where('budgetCategory', 'in', part).get()]
+          : [db.collection('expenses').where('category', 'in', part).get(), db.collection('expenses').where('budgetCategory', 'in', part).get()];
+        (await Promise.all(q)).forEach(r => r.docs.forEach(d => seen.set(d.id, d)));
       }
-      otherBudgets = (await db.collection('budgets').get()).docs.filter(d => d.id !== currentYear.toString() && d.data() && d.data()[type] && Object.prototype.hasOwnProperty.call(d.data()[type], oldKey));
-    } catch (e) { console.warn('rename lookup', e && e.message); }
+      if (type === 'income') incDocs = [...seen.values()]; else expDocs = [...seen.values()];
+      otherBudgets = (await db.collection('budgets').get()).docs.filter(d => d.id !== currentYear.toString() && d.data() && d.data()[type] && olds.some(k => Object.prototype.hasOwnProperty.call(d.data()[type], k)));
+    } catch (e) { console.warn('rename lookup', e && e.message); alert('Hindi ma-check ang mga naka-record na entry. Walang binago - subukan ulit.'); return null; }
     const nEntries = incDocs.length + expDocs.length;
-    let carry = false;
-    if (nEntries || otherBudgets.length) {
-      carry = confirm(`Papalitan ang "${oldKey}" ng "${newKey}".\n\n` +
-        `May ${nEntries} ${type === 'income' ? 'income' : 'expense'} entr${nEntries === 1 ? 'y' : 'ies'} na naka-record sa lumang pangalan` +
-        `${otherBudgets.length ? ` at ${otherBudgets.length} ibang taon na budget (${otherBudgets.map(d => d.id).join(', ')})` : ''}.\n\n` +
-        `OK = ilipat din sila sa bagong pangalan (recommended, para manatili sila sa line na ito sa reports; magbabago rin ang pangalan sa mga lumang report).\n` +
-        `Cancel = bagong pangalan para sa line lang; ang mga lumang entry ay lalabas bilang Miscellaneous (Unbudgeted).`);
-    } else if (!confirm(`Papalitan ang "${oldKey}" ng "${newKey}"?`)) return;
+    const carry = decide(nEntries, otherBudgets);
+    if (carry === null) return null;
 
-    const moveKey = (obj) => { if (obj && Object.prototype.hasOwnProperty.call(obj, oldKey)) { obj[newKey] = obj[oldKey]; delete obj[oldKey]; } };
+    const moveKey = (obj) => {
+      if (!obj) return;
+      const moved = pairs.filter(p => Object.prototype.hasOwnProperty.call(obj, p[0])).map(p => [p[0], p[1], obj[p[0]]]);
+      moved.forEach(m => delete obj[m[0]]);
+      moved.forEach(m => { obj[m[1]] = m[2]; });
+    };
     moveKey(budgets[type]);
     moveKey(budgets[scheduleField(type)]);
-    const idx = (accountOrder[type] || []).indexOf(oldKey); if (idx > -1) accountOrder[type][idx] = newKey;
+    if (accountOrder[type]) accountOrder[type] = accountOrder[type].map(k => map.get(k) || k);
     try {
       await db.collection('budgets').doc(currentYear.toString()).set(budgets);
       await db.collection('settings').doc('accountStructure').set(accountOrder);
       // Line descriptions follow the line.
       const descRef = db.collection('settings').doc('budgetLineDescriptions');
       const descSnap = await descRef.get();
-      if (descSnap.exists && Array.isArray(descSnap.data().items) && descSnap.data().items.some(it => it.side === type && it.key === oldKey)) {
-        await descRef.update({ items: descSnap.data().items.map(it => it.side === type && it.key === oldKey ? { ...it, key: newKey } : it), updatedAt: new Date().toISOString() });
+      if (descSnap.exists && Array.isArray(descSnap.data().items) && descSnap.data().items.some(it => it.side === type && map.has(it.key))) {
+        await descRef.update({ items: descSnap.data().items.map(it => it.side === type && map.has(it.key) ? { ...it, key: map.get(it.key) } : it), updatedAt: new Date().toISOString() });
       }
       if (carry) {
         const writes = [];
-        incDocs.forEach(d => writes.push([d.ref, { budgetCategory: newKey }]));
-        expDocs.forEach(d => { const x = d.data(); const u = {}; if (x.category === oldKey) u.category = newKey; if (x.budgetCategory === oldKey) u.budgetCategory = newKey; writes.push([d.ref, u]); });
+        incDocs.forEach(d => writes.push([d.ref, { budgetCategory: map.get(d.data().budgetCategory) }]));
+        expDocs.forEach(d => { const x = d.data(); const u = {}; if (map.has(x.category)) u.category = map.get(x.category); if (map.has(x.budgetCategory)) u.budgetCategory = map.get(x.budgetCategory); writes.push([d.ref, u]); });
         otherBudgets.forEach(d => {
           const x = d.data(); const u = {};
           u[type] = { ...x[type] }; moveKey(u[type]);
-          const sf = scheduleField(type); if (x[sf] && Object.prototype.hasOwnProperty.call(x[sf], oldKey)) { u[sf] = { ...x[sf] }; moveKey(u[sf]); }
+          const sf = scheduleField(type); if (x[sf] && olds.some(k => Object.prototype.hasOwnProperty.call(x[sf], k))) { u[sf] = { ...x[sf] }; moveKey(u[sf]); }
           writes.push([d.ref, u]);
         });
-        for (let i = 0; i < writes.length; i += 400) {
+        for (const part of chunks(writes, 400)) {
           const batch = db.batch();
-          writes.slice(i, i + 400).forEach(([ref, u]) => batch.update(ref, u));
+          part.forEach(([ref, u]) => batch.update(ref, u));
           await batch.commit();
         }
       }
       const user = firebase.auth().currentUser;
       await db.collection('auditLogs').add({
         action: 'budget_account_renamed', collection: 'settings', docId: 'accountStructure',
-        summary: `Renamed ${type} account "${oldKey}" to "${newKey}"${carry ? ` (also moved ${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} and ${otherBudgets.length} other year budget(s))` : ' (line only)'}`,
-        before: { side: type, key: oldKey }, after: { side: type, key: newKey, entriesMoved: carry ? nEntries : 0, otherBudgetsMoved: carry ? otherBudgets.map(d => d.id) : [] },
+        summary: `Renamed ${type} account ${label}${carry ? ` (also moved ${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} and ${otherBudgets.length} other year budget(s))` : ' (line only)'}`,
+        before: { side: type, key: olds.join(' | ') }, after: { side: type, key: pairs.map(p => p[1]).join(' | '), entriesMoved: carry ? nEntries : 0, otherBudgetsMoved: carry ? otherBudgets.map(d => d.id) : [] },
         actorUid: user ? user.uid : '', actorEmail: user ? user.email : '', actorName: activeUserProfile.name || '', actorRole: activeUserProfile.role, createdAt: new Date().toISOString()
       }).catch(e => console.warn('audit', e && e.message));
     } catch (e) {
       console.error(e);
       alert('Hindi natapos ang pag-rename: ' + (e && e.message ? e.message : 'unknown error') + '\nI-reload ang page at subukan ulit.');
-      return;
+      return null;
     }
-    if (carry && nEntries) { alert(`✅ Na-rename. ${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} ang inilipat sa bagong pangalan - ire-reload ang page.`); location.reload(); return; }
-    renderSetupList();
-    renderAll();
+    // Keep what this page already loaded in step, so nothing falls to "unbudgeted" before a reload.
+    if (carry) {
+      const fix = d => { if (type === 'income') { if (map.has(d.budgetCategory)) d.budgetCategory = map.get(d.budgetCategory); } else { if (map.has(d.category)) d.category = map.get(d.category); if (map.has(d.budgetCategory)) d.budgetCategory = map.get(d.budgetCategory); } };
+      (type === 'income' ? rawActualIncome : rawActualExpense).forEach(fix);
+      if (window.GraceBooksMiscLines) window.GraceBooksMiscLines.patch(type, fix);
+    }
+    return { carry, nEntries, map };
   }
 
   function openCatModal(type) {
@@ -2966,7 +2999,8 @@
   window.GraceBooksMiscLines = {
     ready: () => (isTreasurer() ? load().then(() => loaded) : Promise.resolve(false)),
     compute: (year, throughMonth) => (loaded ? compute(year, throughMonth) : { income: [], expense: [] }),
-    isTagged: (side, key) => (loaded ? isTagged(side, normalizeGroupKey(key)) : false)
+    isTagged: (side, key) => (loaded ? isTagged(side, normalizeGroupKey(key)) : false),
+    patch: (side, fix) => { if (loaded) (side === 'income' ? allIncomeData : allExpenseData).forEach(fix); }
   };
 
   function boot() {
@@ -3012,7 +3046,16 @@
   const isTreasurer = () => typeof activeUserProfile !== 'undefined' && activeUserProfile && activeUserProfile.role === 'Treasurer';
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const lastSeg = s => { const p = String(s || '').split(' - '); return p[p.length - 1]; };
-  const mainOf = k => String(k || '').split(' - ')[0].trim();
+  // Same main category rule as Setup Budget and the Print Report (getMainGroup).
+  const mainOf = k => { const s = String(k || ''); return (s.includes(' - ') ? getMainGroup(s, (accountOrder.income || []).concat(accountOrder.expense || [])) : s).trim(); };
+  // Lines gathered under their main category (first appearance keeps the order), so a line added later never starts a
+  // second copy of its category at the bottom. `folder` = the group has real sub-lines and gets a header with its total.
+  const grouped = keys => {
+    const m = new Map();
+    keys.forEach(k => { const g = mainOf(k); if (!m.has(g)) m.set(g, []); m.get(g).push(k); });
+    return [...m].map(([g, ks]) => ({ m: g, keys: ks, folder: ks.some(k => k.includes(' - ')) }));
+  };
+  const subLabel = (k, g) => (g.folder && k.startsWith(g.m + ' - ') ? k.slice(g.m.length + 3) : k);
   const groupKey = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();   // = normalizeGroupKey() of print-report
   const fieldKey = k => String(k || '').replace(/[.\/\[\]*~`]/g, '-').trim() || '-';  // = historical-import.html
   const SIDES = ['income', 'expense'];
@@ -3103,7 +3146,7 @@
     return `${a} + ${restOf(yi)} est.`;
   }
   const inflOf = st => (st && st.infl !== null && st.infl !== undefined && st.infl !== '' && Number.isFinite(Number(st.infl))) ? Number(st.infl) : (Number.isFinite(settings().infl) ? settings().infl : 0);
-  const lines = side => (accountOrder[side] || []).slice();
+  const lines = side => grouped(accountOrder[side] || []).flatMap(g => g.keys);
 
   // ── live actuals (same pools as this page: Building Fund and transfers already left out) ──
   function liveKeyMatcher(side) {
@@ -3351,37 +3394,128 @@
   function renderLines(side) {
     const pane = $('wz-pane-' + side);
     const ls = lines(side);
-    if (!ls.length) { pane.innerHTML = manualPanel(side) + `<div class="wz-note warn">No ${side} accounts set up yet. Add them in Setup Budget first, or add new lines above.</div>`; return; }
-    const last = years[years.length - 1];
+    const { res, newKeys } = buildProposal();
+    const groups = grouped(ls.concat(newKeys[side]));
+    if (!groups.length) { pane.innerHTML = manualPanel(side) + `<div class="wz-note warn">No ${side} accounts set up yet. Add them in Setup Budget first, or add new lines above.</div>`; return; }
     const ncol = years.length + 9;
-    let html = `<div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th>${years.map(yi => `<th class="n">${yearHead(yi)}</th>`).join('')}
-      <th class="n">Average</th><th class="n">Growth / yr</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${prevYear} budget</th><th>Notes / for confirmation</th></tr></thead><tbody>`;
-    let curMain = null; const tot = { vals: years.map(() => 0), avg: 0, cur: 0, prop: 0 };
+    const adds = additions().filter(a => a.key && a.it.side === side);
+    const dash = '<span class="wz-muted">–</span>';
+    const money = v => v ? (v < 0 ? sgn(v, peso(v)) : peso(v)) : dash;
+    const isNew = k => newKeys[side].includes(k);
     const open = unmatchedCats(side).map(hk => ({ hk, sug: suggestLine(side, hk) }));
-    ls.forEach(key => {
-      const m = mainOf(key);
-      if (m !== curMain && key.includes(' - ')) { curMain = m; html += `<tr class="wz-group"><td colspan="${ncol}">${esc(m)}</td></tr>`; }
-      else if (!key.includes(' - ')) curMain = null;
-      const c = calc(side, key); const st = stateOf(side, key); const p = proposed(side, key);
-      c.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += c.avg; tot.cur += c.cur; tot.prop += p;
-      const label = key.includes(' - ') ? key.slice(m.length + 3) : key;
-      const useInfl = INFL_METHODS.has(st.method);
-      html += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td>${esc(label)}${aliasHtml(side, key, open)}</td>${c.vals.map(v => `<td class="n">${v ? (v < 0 ? sgn(v, peso(v)) : peso(v)) : '<span class="wz-muted">–</span>'}</td>`).join('')}
-        <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : '<span class="wz-muted">–</span>'}</td>
+    // one line's figures; a line not yet in the budget (Miscellaneous "Include" or typed) takes its history from those items
+    const figures = k => {
+      const mine = adds.filter(a => a.key === k);
+      if (isNew(k)) return { mine, vals: years.map(yi => mine.reduce((t, a) => t + (a.it.byYear[yi.y] || 0), 0)), avg: 0, cur: 0, prop: res[side][k] || 0 };
+      const c = calc(side, k);
+      return { mine, c, vals: c.vals, avg: c.avg, cur: c.cur, prop: res[side][k] || 0 };
+    };
+    const tot = { vals: years.map(() => 0), avg: 0, cur: 0, prop: 0 };
+    let body = '';
+    groups.forEach(g => {
+      const figs = g.keys.map(figures);
+      const sum = { vals: years.map((_, i) => figs.reduce((t, f) => t + f.vals[i], 0)), avg: figs.reduce((t, f) => t + f.avg, 0), cur: figs.reduce((t, f) => t + f.cur, 0), prop: figs.reduce((t, f) => t + f.prop, 0) };
+      sum.vals.forEach((v, i) => { tot.vals[i] += v; }); tot.avg += sum.avg; tot.cur += sum.cur; tot.prop += sum.prop;
+      if (g.folder) body += `<tr class="wz-group"><td>${esc(g.m)} <button type="button" class="wz-edit" data-wz="editmain" data-side="${side}" data-main="${esc(g.m)}" title="Baguhin ang pangalan ng main category">✏️</button></td>${sum.vals.map(v => `<td class="n">${money(v)}</td>`).join('')}<td class="n">${money(sum.avg)}</td><td></td><td class="n">${money(sum.cur)}</td><td></td><td></td><td class="n">${peso(sum.prop)}</td><td class="n">${deltaHtml(sum.prop, sum.cur)}</td><td></td></tr>`;
+      g.keys.forEach((key, j) => {
+        const f = figs[j], label = subLabel(key, g), ind = g.folder ? ' class="wz-sub"' : '';
+        const histCells = f.vals.map(v => `<td class="n">${money(v)}</td>`).join('');
+        if (!f.c) {
+          const manual = manualOf(side, key);
+          const one = !manual && f.mine.length === 1 ? f.mine[0] : null;
+          const input = one ? `<input type="number" class="wiz-input wz-amt" data-f="miscamt" value="${one.amt}">`
+            : manual ? `<input type="number" class="wiz-input wz-amt" data-f="manamt" value="${Math.round(Number(manual.amount) || 0)}">` : peso(f.prop);
+          body += `<tr data-new="${esc(key)}" data-side="${side}"${one ? ` data-mid="${esc(one.it.id)}"` : ''}${manual ? ` data-manid="${esc(manual.id)}"` : ''}><td${ind}>${esc(label)} <span class="wz-badge wz-possible">bago</span><div class="wz-muted">${manual ? 'Idinagdag mo (Add a new line)' : 'In-Include mula sa Miscellaneous review'}</div></td>${histCells}<td class="n">${dash}</td><td></td><td class="n">${dash}</td><td>${dash}</td><td></td><td class="n">${input}</td><td class="n">${deltaHtml(f.prop, 0)}</td><td class="wz-muted">${esc(manual ? manual.note : f.mine.map(a => (miscState[a.it.id] || {}).note).filter(Boolean).join('; '))}</td></tr>`;
+          return;
+        }
+        const c = f.c, st = stateOf(side, key), p = proposed(side, key);
+        const useInfl = INFL_METHODS.has(st.method);
+        const plus = f.mine.length ? `<div class="wz-muted">+ ${f.mine.map(a => `${esc(a.it.label)} ${peso(a.amt)}`).join(', ')} (Misc.) = <strong>${peso(f.prop)}</strong></div>` : '';
+        body += `<tr data-side="${side}" data-key="${esc(key)}"${st.confirm ? ' class="wz-confirm-row"' : ''}><td${ind}>${esc(label)} <button type="button" class="wz-edit" data-wz="editline" data-side="${side}" data-key="${esc(key)}" title="Baguhin ang pangalan o ilipat sa ibang main category">✏️</button>${aliasHtml(side, key, open)}</td>${histCells}
+        <td class="n">${peso(c.avg)}</td><td class="n">${growthHtml(c)}</td><td class="n">${c.cur ? peso(c.cur) : dash}</td>
         <td><select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === st.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select></td>
         <td class="n"><input type="number" step="0.1" class="wz-infl" data-f="infl" value="${st.infl === null || st.infl === undefined ? '' : esc(st.infl)}" placeholder="${esc(inflOf({}))}" ${useInfl ? '' : 'disabled title="This method does not add inflation"'}></td>
-        <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}">${Math.abs(computed(side, key) - p) >= 0.005 ? `<div class="wz-muted" title="Computed amount before rounding off">computed ${peso2(computed(side, key))}</div>` : ''}</td>
-        <td class="n">${deltaHtml(p, c.cur)}</td>
+        <td class="n"><input type="number" class="wiz-input wz-amt" data-f="amount" value="${p}">${Math.abs(computed(side, key) - p) >= 0.005 ? `<div class="wz-muted" title="Computed amount before rounding off">computed ${peso2(computed(side, key))}</div>` : ''}${plus}</td>
+        <td class="n">${deltaHtml(f.prop, c.cur)}</td>
         <td><input type="text" class="wz-text" data-f="note" maxlength="300" value="${esc(st.note || '')}" placeholder="Basis / dahilan"><label class="wz-chk"><input type="checkbox" data-f="confirm"${st.confirm ? ' checked' : ''}> For confirmation (District / Annual Conference)</label></td></tr>`;
+      });
     });
+    let html = `<div class="wz-scroll"><table class="wiz-table wz-t" data-cols="${ncol}"><thead><tr><th>Line</th>${years.map(yi => `<th class="n">${yearHead(yi)}</th>`).join('')}
+      <th class="n">Average</th><th class="n">Growth / yr</th><th class="n">${prevYear} budget</th><th>Method</th><th class="n">Infl. %</th><th class="n" style="background:${side === 'income' ? '#d4e6f1' : '#fadbd8'};">${year} proposed</th><th class="n">vs ${prevYear} budget</th><th>Notes / for confirmation</th></tr></thead><tbody>${body}`;
     html += `<tr class="wz-total"><td>Total ${side}</td>${tot.vals.map(v => `<td class="n">${peso(v)}</td>`).join('')}<td class="n">${peso(tot.avg)}</td><td></td><td class="n">${peso(tot.cur)}</td><td></td><td></td><td class="n">${peso(tot.prop)}</td><td class="n">${deltaHtml(tot.prop, tot.cur)}</td><td></td></tr>`;
     html += '</tbody></table></div>';
     pane.innerHTML = manualPanel(side) + oldNameNote(side, open) + html + unmatchedLiveNote(side);
   }
+
+  // ── edit a budget line / main category from the wizard (same writes as Setup Budget's ✏️) ──
+  function closeEdit() { const el = $('wz-edit-overlay'); if (el) el.remove(); }
+  function openEdit(side, key, mainOnly) {
+    closeEdit();
+    const inMain = !mainOnly && key.includes(' - ');
+    const curMain = mainOnly ? key : (inMain ? mainOf(key) : '');
+    const name = mainOnly ? key : (inMain ? key.slice(curMain.length + 3) : key);
+    const mains = [...new Set(lines(side).filter(k => k.includes(' - ')).map(mainOf))];
+    const el = document.createElement('div');
+    el.id = 'wz-edit-overlay'; el.className = 'wz-edit-overlay';
+    el.innerHTML = `<div class="wz-edit-box"><h3>✏️ ${mainOnly ? 'Main category' : 'Budget line'}</h3>
+      <label>${mainOnly ? 'Pangalan ng main category' : 'Pangalan ng line'}</label><input type="text" id="wz-edit-name" class="wz-text" maxlength="80" value="${esc(name)}">
+      ${mainOnly ? '' : `<label>Main category</label><select id="wz-edit-main" class="wz-sel"><option value="">(walang main category)</option>${mains.map(m => `<option value="${esc(m)}"${m === curMain ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <label>o bagong main category (optional)</label><input type="text" id="wz-edit-newmain" class="wz-text" maxlength="80">`}
+      <div class="wz-note" style="margin-top:10px;">Mase-save agad (pati ang draft). Lilipat din sa bagong pangalan ang mga naka-record na entry at ang budget ng ibang taon.</div>
+      <div class="wz-edit-btns"><button type="button" class="smart-btn" data-wz="editsave">Save</button><button type="button" class="smart-btn" data-wz="editcancel">Cancel</button></div></div>`;
+    el.dataset.side = side; el.dataset.key = key; el.dataset.mainOnly = mainOnly ? '1' : '';
+    $('wizardModal').appendChild(el);
+    $('wz-edit-name').focus();
+  }
+  async function saveEdit() {
+    const el = $('wz-edit-overlay'); if (!el || el.dataset.busy) return;
+    const side = el.dataset.side, key = el.dataset.key, mainOnly = !!el.dataset.mainOnly;
+    const clean = t => String(t || '').replace(/\s+/g, ' ').trim().replace(/\s-\s/g, ' – ');
+    const name = clean($('wz-edit-name').value);
+    if (!name) { alert('Hindi puwedeng blangko ang pangalan.'); return; }
+    let pairs, newMain = '';
+    if (mainOnly) {
+      newMain = name;
+      // A nested main category ("OPEX - Nurture") keeps its parent: only the typed part replaces the whole prefix.
+      if (key.includes(' - ')) newMain = String($('wz-edit-name').value).replace(/\s+/g, ' ').trim();
+      pairs = lines(side).filter(k => mainOf(k) === key).map(k => [k, k === key ? newMain : newMain + k.slice(key.length)]);
+    } else {
+      newMain = clean($('wz-edit-newmain').value) || $('wz-edit-main').value;
+      pairs = [[key, newMain ? `${newMain} - ${name}` : name]];
+    }
+    pairs = pairs.filter(p => p[0] !== p[1]);
+    if (!pairs.length) { closeEdit(); return; }
+    const moving = new Set(pairs.map(p => p[0]));
+    const taken = new Set((accountOrder[side] || []).concat(Object.keys(budgets[side] || {})).filter(k => !moving.has(k)).map(k => k.toLowerCase()));
+    const clash = pairs.find(p => taken.has(p[1].toLowerCase()));
+    if (clash) { alert(`May line nang "${clash[1]}". Pumili ng ibang pangalan.`); return; }
+    // historical categories counted into these lines keep pointing at them
+    const histMoves = Object.keys(histCats[side]).map(hk => [hk, mapOf(side, hk)]).filter(x => moving.has(x[1]));
+    el.dataset.busy = '1';
+    const done = await applyRenames(side, pairs, (nEntries, others) => confirm(
+      `${pairs.map(p => `"${p[0]}" → "${p[1]}"`).join('\n')}\n\n${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} at ${others.length} ibang taon na budget ang ililipat din.\n\nItuloy?`) ? true : null);
+    if (!done) { delete el.dataset.busy; return; }
+    const map = done.map;
+    const move = obj => { const got = pairs.filter(p => obj[p[0]] !== undefined).map(p => [p[0], p[1], obj[p[0]]]); got.forEach(g => delete obj[g[0]]); got.forEach(g => { obj[g[1]] = g[2]; }); };
+    [lineState[side], descState[side], descSaved[side], prevBudget[side], prevSched[side]].forEach(move);
+    histMoves.forEach(([hk, old]) => { savedMap[side][hk] = map.get(old); });
+    Object.entries(miscState).forEach(([id, st]) => {
+      if (!id.startsWith(side + '|') || !st.target) return;
+      if (st.target.startsWith('add:') && map.has(st.target.slice(4))) st.target = 'add:' + map.get(st.target.slice(4));
+      else if (mainOnly && st.target === 'new:' + key) st.target = 'new:' + newMain;
+    });
+    if (mainOnly) manualLines.forEach(m => { if (m.side === side && m.main === key) m.main = newMain; });
+    closeEdit(); fillBulkScope(); recomputeAll();
+    const f = draftMeta && draftMeta.finalizedAt ? { finalizedAt: draftMeta.finalizedAt, finalizedBy: draftMeta.finalizedBy || null } : {};
+    await saveDraft(f);
+    if (typeof renderSetupList === 'function') renderSetupList();
+    if (typeof renderAll === 'function') renderAll();
+    $('wz-status').textContent = `Na-update: ${pairs.map(p => p[1]).join(', ')}`;
+  }
   function unmatchedLiveNote(side) {
     const misc = miscItems.filter(i => i.side === side);
     if (!misc.length) return '';
-    return `<div class="wz-note">${misc.length} ${side} item(s) were not part of any budget line (Miscellaneous / unmatched historical categories). They are not in the totals above - evaluate them in <strong>Miscellaneous review</strong>.</div>`;
+    return `<div class="wz-note">${misc.length} ${side} item(s) were not part of any budget line (Miscellaneous / unmatched historical categories). Only those you mark <strong>Include</strong> in <strong>Miscellaneous review</strong> appear above, under their main category.</div>`;
   }
 
   // ── New lines typed by the Treasurer (not based on any record) ──
@@ -3896,12 +4030,18 @@
     if (adds.length) html += `<h4 style="margin:10px 0 6px; color:#1a5276;">From the Miscellaneous review</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Item</th><th>Side</th><th>Goes to</th><th class="n">Amount</th></tr></thead><tbody>${adds.map(a => `<tr><td>${esc(a.it.label)}</td><td>${a.it.side}</td><td>${esc(a.key)} <span class="wz-muted">${a.mode === 'new' ? '(new line)' : '(added)'}</span></td><td class="n">${peso(a.amt)}</td></tr>`).join('')}</tbody></table></div>`;
     SIDES.forEach(side => {
       const keys = lines(side).concat(newKeys[side]);
-      html += `<h4 style="margin:10px 0 6px; color:${side === 'income' ? '#1e8449' : '#c0392b'};">${side === 'income' ? '💰 Income' : '🧾 Expense'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th>Method</th>${last ? `<th class="n">${last.y} actual</th>` : ''}<th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">vs budget</th></tr></thead><tbody>${keys.map(k => {
+      const row = (k, g) => {
         const isNew = newKeys[side].includes(k); const st = isNew ? null : stateOf(side, k);
         const m = isNew ? (isManualKey(side, k) ? 'Added manually (not from records)' : 'Miscellaneous review') : (METHODS.find(x => x.id === st.method) || {}).label + (INFL_METHODS.has(st.method) ? ` (${inflOf(st)}%)` : '');
         const cur = Number((prevBudget[side] || {})[k]) || 0;
-        return `<tr><td>${esc(k)}${isNew ? ' <span class="wz-badge wz-possible">new</span>' : ''}</td><td>${esc(m)}</td>${last ? `<td class="n">${isNew ? '–' : peso(amtFor(side, k, last))}</td>` : ''}<td class="n">${cur ? peso(cur) : '–'}</td><td class="n"><strong>${peso(res[side][k])}</strong></td><td class="n">${deltaHtml(res[side][k], cur)}</td></tr>`;
-      }).join('')}</tbody></table></div>`;
+        return `<tr><td${g.folder ? ' class="wz-sub"' : ''}>${esc(subLabel(k, g))}${isNew ? ' <span class="wz-badge wz-possible">new</span>' : ''}</td><td>${esc(m)}</td>${last ? `<td class="n">${isNew ? '–' : peso(amtFor(side, k, last))}</td>` : ''}<td class="n">${cur ? peso(cur) : '–'}</td><td class="n"><strong>${peso(res[side][k])}</strong></td><td class="n">${deltaHtml(res[side][k], cur)}</td></tr>`;
+      };
+      const head = g => {
+        const act = last ? g.keys.reduce((t, k) => t + (newKeys[side].includes(k) ? 0 : amtFor(side, k, last)), 0) : 0;
+        const cur = g.keys.reduce((t, k) => t + (Number((prevBudget[side] || {})[k]) || 0), 0), prop = g.keys.reduce((t, k) => t + (res[side][k] || 0), 0);
+        return `<tr class="wz-group"><td colspan="2">${esc(g.m)}</td>${last ? `<td class="n">${peso(act)}</td>` : ''}<td class="n">${cur ? peso(cur) : '–'}</td><td class="n">${peso(prop)}</td><td class="n">${deltaHtml(prop, cur)}</td></tr>`;
+      };
+      html += `<h4 style="margin:10px 0 6px; color:${side === 'income' ? '#1e8449' : '#c0392b'};">${side === 'income' ? '💰 Income' : '🧾 Expense'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th>Method</th>${last ? `<th class="n">${last.y} actual</th>` : ''}<th class="n">${prevYear} budget</th><th class="n">${year} proposed</th><th class="n">vs budget</th></tr></thead><tbody>${grouped(keys).map(g => (g.folder ? head(g) : '') + g.keys.map(k => row(k, g)).join('')).join('')}</tbody></table></div>`;
     });
     $('wz-pane-prev').innerHTML = html;
   }
@@ -3940,14 +4080,17 @@
   function markDirty() { dirty = true; $('wz-status').textContent = 'Unsaved changes - Save draft to keep them, Finalize to apply.'; }
 
   // ── load / save ──
+  function fillBulkScope() {
+    const groupOpts = side => [...new Set(lines(side).map(mainOf))].map(m => `<option value="group|${side}|${esc(m)}">${side === 'income' ? 'Income' : 'Expense'}: ${esc(m)}</option>`).join('');
+    $('wz-bulk-scope').innerHTML = `<option value="all">All lines</option><option value="side|income">All income lines</option><option value="side|expense">All expense lines</option>${groupOpts('income')}${groupOpts('expense')}`;
+  }
   async function getDoc(c, id) { try { const s = await db.collection(c).doc(id).get(); return s.exists ? s.data() : null; } catch (e) { console.warn(c, id, e && e.message); return undefined; } }
   async function open() {
     if (!isTreasurer()) { alert('Only the Treasurer can use the Budget Wizard.'); return; }
     year = currentYear; prevYear = year - 1;
     $('wizard-modal-title').textContent = `🪄 Budget Wizard for ${year}`;
     $('wz-bulk-method').innerHTML = METHODS.filter(m => m.id !== 'manual').map(m => `<option value="${m.id}">${m.label}</option>`).join('');
-    const groupOpts = side => [...new Set(lines(side).map(mainOf))].map(m => `<option value="group|${side}|${esc(m)}">${side === 'income' ? 'Income' : 'Expense'}: ${esc(m)}</option>`).join('');
-    $('wz-bulk-scope').innerHTML = `<option value="all">All lines</option><option value="side|income">All income lines</option><option value="side|expense">All expense lines</option>${groupOpts('income')}${groupOpts('expense')}`;
+    fillBulkScope(); closeEdit();
     $('wizardModal').classList.add('active');
     ['income', 'expense', 'basis', 'misc', 'cash', 'desc', 'map', 'prev'].forEach(t => { $('wz-pane-' + t).innerHTML = ''; });
     $('wz-basis-note').className = 'wz-note'; $('wz-basis-note').textContent = 'Loading past records…';
@@ -4062,7 +4205,7 @@
     next.income = { ...(next.income || {}), ...res.income };
     next.expense = { ...(next.expense || {}), ...res.expense };
     const nextOrder = { ...accountOrder, income: (accountOrder.income || []).slice(), expense: (accountOrder.expense || []).slice() };
-    SIDES.forEach(side => newKeys[side].forEach(k => { if (!nextOrder[side].includes(k)) nextOrder[side].push(k); }));
+    SIDES.forEach(side => { newKeys[side].forEach(k => { if (!nextOrder[side].includes(k)) nextOrder[side].push(k); }); nextOrder[side] = grouped(nextOrder[side]).flatMap(g => g.keys); });
     try {
       await db.collection('budgets').doc(String(year)).set(next);
       if (newKeys.income.length || newKeys.expense.length) await db.collection('settings').doc('accountStructure').set(nextOrder);
@@ -4367,14 +4510,14 @@
       const isInc = side === 'income';
       p7 += `<h3>${isInc ? 'Money coming in' : 'Money going out'}</h3><table class="plain"><thead><tr><th>Line</th><th>What it is for</th><th class="n">${prevYear} budget</th><th class="n">${prevYear} actual${soFar}</th>${hasFull ? `<th class="n">${fullLab}</th>` : ''}<th class="n">${year} proposed</th></tr></thead><tbody>`;
       G[side].forEach(g => {
-        p7 += `<tr class="grp-row"><td colspan="${colN + 2}">${esc(g.m)}</td></tr>`;
+        const folder = g.keys.some(k => k.includes(' - '));
+        if (folder) p7 += `<tr class="grp-row"><td colspan="2">${esc(g.m)}</td><td class="n">${peso(g.budget)}</td><td class="n">${prevInfo ? peso(g.actual) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}<td class="n">${peso(g.prop)}</td></tr>`;
         g.keys.forEach(k => {
           const isNew = newKeys[side].includes(k);
           const r = isNew || !prevInfo ? { budget: 0, actual: 0, full: 0 } : priorBva(side, k);
           const label = k.includes(' - ') ? k.slice(mainOf(k).length + 3) : k;
           p7 += `<tr><td>${esc(label)}${isNew ? ' <i>(new line)</i>' : ''}</td><td class="note">${esc(descOf(side, k)) || '–'}</td><td class="n">${r.budget ? peso(r.budget) : '–'}</td><td class="n">${prevInfo ? peso(r.actual || 0) : '–'}</td>${hasFull ? `<td class="n">${peso(r.full || 0)}</td>` : ''}<td class="n"><b>${peso(res[side][k] || 0)}</b></td></tr>`;
         });
-        p7 += `<tr class="tot"><td colspan="2">Subtotal - ${esc(g.m)}</td><td class="n">${peso(g.budget)}</td><td class="n">${prevInfo ? peso(g.actual) : '–'}</td>${hasFull ? `<td class="n">${peso(g.full)}</td>` : ''}<td class="n">${peso(g.prop)}</td></tr>`;
       });
       p7 += `<tr class="tot"><td colspan="2">TOTAL ${isInc ? 'MONEY COMING IN' : 'MONEY GOING OUT'}</td><td class="n">${peso(T[side].budget)}</td><td class="n">${prevInfo ? peso(T[side].actual) : '–'}</td>${hasFull ? `<td class="n">${peso(T[side].full)}</td>` : ''}<td class="n">${peso(T[side].prop)}</td></tr></tbody></table>`;
     });
@@ -4464,31 +4607,28 @@
     const gap = cashForecast().gap;
     const side = sd => {
       const keys = lines(sd).concat(newKeys[sd]).filter(k => (res[sd][k] || 0) !== 0);
-      const groups = []; keys.forEach(k => { const m = k.includes(' - ') ? mainOf(k) : ''; let g = groups[groups.length - 1]; if (!g || g.m !== m) groups.push(g = { m, keys: [] }); g.keys.push(k); });
       let rows = '', tot = 0;
-      groups.forEach(g => {
+      grouped(keys).forEach(g => {
         const sub = g.keys.reduce((t, k) => t + (res[sd][k] || 0), 0); tot += sub;
-        if (g.m) {
-          rows += `<tr class="fb-main"><td>${esc(g.m)}</td><td class="n">${g.keys.length > 1 ? '' : peso(sub)}</td></tr>`;
-          if (g.keys.length > 1) { g.keys.forEach(k => { rows += `<tr><td class="fb-sub">${esc(k.slice(g.m.length + 3))}</td><td class="n">${peso(res[sd][k] || 0)}</td></tr>`; }); rows += `<tr class="fb-subtot"><td class="fb-sub">Total ${esc(g.m)}</td><td class="n">${peso(sub)}</td></tr>`; }
-        } else g.keys.forEach(k => { rows += `<tr class="fb-main"><td>${esc(k)}</td><td class="n">${peso(res[sd][k] || 0)}</td></tr>`; });
+        rows += `<tr class="fb-main"><td>${esc(g.folder ? g.m : g.keys[0])}</td><td class="n"></td><td class="n">${peso(sub)}</td></tr>`;
+        if (g.folder) g.keys.forEach(k => { rows += `<tr><td class="fb-sub">${esc(subLabel(k, g))}</td><td class="n">${peso(res[sd][k] || 0)}</td><td class="n"></td></tr>`; });
       });
       return { rows, tot };
     };
     const I = side('income'), E = side('expense');
-    const fundRow = gap ? `<tr class="fb-main"><td>Fundraising (target)</td><td class="n">${peso(gap)}</td></tr>` : '';
-    return `<table class="fb"><thead><tr><th>Budget line</th><th class="n">${year}</th></tr></thead><tbody>
-      <tr class="fb-head"><td colspan="2">INCOME</td></tr>${I.rows}${fundRow}
-      <tr class="fb-tot"><td>TOTAL INCOME</td><td class="n">${peso(I.tot + gap)}</td></tr>
-      <tr class="fb-head"><td colspan="2">EXPENSES</td></tr>${E.rows}
-      <tr class="fb-tot"><td>TOTAL EXPENSES</td><td class="n">${peso(E.tot)}</td></tr></tbody></table>`;
+    const fundRow = gap ? `<tr class="fb-main"><td>Fundraising (target)</td><td class="n"></td><td class="n">${peso(gap)}</td></tr>` : '';
+    return `<table class="fb"><thead><tr><th>Budget line</th><th class="n">Detail</th><th class="n">${year}</th></tr></thead><tbody>
+      <tr class="fb-head"><td colspan="3">INCOME</td></tr>${I.rows}${fundRow}
+      <tr class="fb-tot"><td>TOTAL INCOME</td><td class="n"></td><td class="n">${peso(I.tot + gap)}</td></tr>
+      <tr class="fb-head"><td colspan="3">EXPENSES</td></tr>${E.rows}
+      <tr class="fb-tot"><td>TOTAL EXPENSES</td><td class="n"></td><td class="n">${peso(E.tot)}</td></tr></tbody></table>`;
   }
   const FB_CSS = `<style>
       table.fb { width: 100%; border-collapse: collapse; font-size: 13px; }
       table.fb th { background: #8B0000; color: #fff; text-align: left; padding: 7px 10px; } table.fb th.n, table.fb td.n { text-align: right; white-space: nowrap; width: 160px; }
       table.fb td { padding: 5px 10px; border-bottom: 1px solid #eee; }
       .fb-head td { background: #f4f6f7; color: #8B0000; font-weight: bold; padding-top: 10px; }
-      .fb-main td { font-weight: bold; } .fb-sub { padding-left: 28px !important; } .fb-subtot td { font-style: italic; border-top: 1px solid #ccc; }
+      .fb-main td { font-weight: bold; } .fb-sub { padding-left: 28px !important; }
       .fb-tot td { font-weight: bold; border-top: 2px solid #8B0000; font-size: 14px; }
       tr { page-break-inside: avoid; }
     </style>`;
@@ -4585,10 +4725,10 @@
     const { res, newKeys } = buildProposal(); const adds = additions().filter(a => a.key);
     const out = {};
     SIDES.forEach(side => {
-      const rows = lines(side).concat(newKeys[side]).map(k => {
+      const rows = grouped(lines(side).concat(newKeys[side])).flatMap(g => g.keys.map(k => {
         const isNew = newKeys[side].includes(k), more = adds.filter(a => a.it.side === side && a.key === k), addAmt = more.reduce((t, a) => t + a.amt, 0);
         const addTxt = more.map(a => `${a.it.label} ${peso(a.amt)}`).join(', ');
-        const final = res[side][k] || 0, main = k.includes(' - ') ? mainOf(k) : '', label = main ? k.slice(main.length + 3) : k;
+        const final = res[side][k] || 0, main = g.folder ? g.m : '', label = subLabel(k, g);
         if (isNew) {
           const st = newSt(side, k) || {}; const miscNote = more.map(a => (miscState[a.it.id] || {}).note).filter(Boolean).join('; ');
           return { side, key: k, main, label, isNew, budget: 0, actual: 0, avg: null, geo: null, method: '', computed: final, final,
@@ -4597,12 +4737,13 @@
         const c = calc(side, k), st = stateOf(side, k), r = priorBva(side, k), how = howComputed(side, k), auto = autoReason(side, k);
         if (addTxt) how.formula += `; plus ${addTxt} (from past unbudgeted items)`;
         return { side, key: k, main, label, isNew, budget: r.budget, actual: r.actual || 0, avg: years.length ? c.avg : null, geo: c.geo === null ? null : c.last * (1 + c.geo), method: st.method, computed: computed(side, k) + addAmt, final, how, why: String(st.note || '').trim(), auto };
-      });
+      }));
       const sum = f => rows.reduce((t, r) => t + (Number(r[f]) || 0), 0);
       out[side] = { rows, tot: { budget: sum('budget'), actual: sum('actual'), avg: sum('avg'), computed: sum('computed'), final: sum('final') } };
     });
     return out;
   }
+  const mainTotals = (rows, main) => rows.filter(r => r.main === main).reduce((t, r) => { ['budget', 'actual', 'avg', 'computed', 'final'].forEach(f => { t[f] += Number(r[f]) || 0; }); return t; }, { budget: 0, actual: 0, avg: 0, computed: 0, final: 0 });
   const basisHead = () => { const pi = allYears.find(x => x.y === prevYear), part = pi && pi.isCurrent && pi.partial; return { actual: `${prevYear} actual${part ? ' ' + spanOf(pi) : ''}`, hasPrev: !!pi }; };
   const FUND_WHY = fc => `Needed to end ${year} with ${cashPeso(fc.target)}; regular giving alone would leave ${cashPeso(fc.endNoFund)}.`;
   async function renderBasis() {
@@ -4621,7 +4762,10 @@
       h += `<h4 style="color:${isInc ? '#1e8449' : '#c0392b'}; margin:6px 0 8px;">${isInc ? '💰 Income' : '🧾 Expense'}</h4><div class="wz-scroll"><table class="wiz-table wz-t"><thead><tr><th>Line</th><th class="n">${prevYear} budget</th><th class="n">${H.actual}</th><th class="n">Average<span class="wz-src">${basisSpan()}</span></th><th class="n">Geometric<span class="wz-src">estimate</span></th><th>Method / how computed</th><th>Why this figure</th><th class="n">Computed</th><th class="n">${year} budget<span class="wz-src">rounded off</span></th></tr></thead><tbody>`;
       let cm = null;
       d.rows.forEach(r => {
-        if (r.main !== cm) { cm = r.main; if (cm) h += `<tr class="wz-group"><td colspan="9">${esc(cm)}</td></tr>`; }
+        if (r.main !== cm) {
+          cm = r.main;
+          if (cm) { const t = mainTotals(d.rows, cm); h += `<tr class="wz-group"><td>${esc(cm)}</td><td class="n">${peso(t.budget)}</td><td class="n">${H.hasPrev ? peso(t.actual) : '–'}</td><td class="n">${peso2(t.avg)}</td><td></td><td></td><td></td><td class="n">${peso2(t.computed)}</td><td class="n">${peso(t.final)}</td></tr>`; }
+        }
         const dash = '<span class="wz-muted">–</span>';
         h += `<tr data-side="${side}" data-key="${esc(r.key)}"><td>${esc(r.label)}${r.isNew ? ' <span class="wz-badge wz-possible">new</span>' : ''}</td><td class="n">${r.budget ? peso(r.budget) : dash}</td><td class="n">${H.hasPrev && r.actual ? peso(r.actual) : dash}</td><td class="n">${r.avg ? peso2(r.avg) : dash}</td><td class="n">${r.geo === null ? dash : peso2(r.geo)}</td>
           <td class="wz-wrap">${r.isNew ? esc(r.how.name) : `<select class="wz-sel" data-f="method">${METHODS.map(x => `<option value="${x.id}"${x.id === r.method ? ' selected' : ''}>${x.label}</option>`).join('')}</select>`}<div class="wz-muted">${esc(r.how.formula)}</div></td>
@@ -4643,7 +4787,10 @@
       const d = D[side], isInc = side === 'income'; let cm = null;
       b += `<tr class="sec"><td colspan="9">${isInc ? 'INCOME' : 'EXPENSES'}</td></tr>`;
       d.rows.filter(r => r.final || r.budget || r.actual || r.avg).forEach(r => {
-        if (r.main !== cm) { cm = r.main; if (cm) b += `<tr class="grp"><td colspan="9">${esc(cm)}</td></tr>`; }
+        if (r.main !== cm) {
+          cm = r.main;
+          if (cm) { const t = mainTotals(d.rows, cm); b += `<tr class="grp"><td>${esc(cm)}</td><td class="n">${n0(t.budget)}</td><td class="n">${H.hasPrev ? n0(t.actual) : '–'}</td><td class="n">${n2(t.avg)}</td><td></td><td></td><td></td><td class="n">${n2(t.computed)}</td><td class="n">${n0(t.final)}</td></tr>`; }
+        }
         b += `<tr><td class="${r.main ? 'in' : ''}">${esc(r.label)}${r.isNew ? ' <i>(new)</i>' : ''}</td><td class="n">${r.budget ? n0(r.budget) : '–'}</td><td class="n">${H.hasPrev && r.actual ? n0(r.actual) : '–'}</td><td class="n">${r.avg ? n2(r.avg) : '–'}</td><td class="n">${r.geo === null ? '–' : n2(r.geo)}</td><td><b>${esc(r.how.name)}</b>${r.how.formula ? `<span class="f"><br>${esc(r.how.formula)}</span>` : ''}</td><td>${esc(r.why || r.auto || '–')}</td><td class="n">${n2(r.computed)}</td><td class="n fin">${n0(r.final)}</td></tr>`;
       });
       const g = isInc ? fc.gap : 0, gc = g ? fc.target - fc.endNoFund : 0;
@@ -4794,6 +4941,14 @@
   }
 
   // ── events (delegated; no user text inside inline handlers) ──
+  function onNewLineInput(e) {
+    const tr = e.target.closest('tr[data-new]'); if (!tr) return;
+    const v = Math.round(Number(e.target.value) || 0), side = tr.dataset.side;
+    if (e.target.dataset.f === 'miscamt') { const st = miscState[tr.dataset.mid]; if (st) st.amount = v; }
+    else if (e.target.dataset.f === 'manamt') { const m = manualLines.find(x => x.id === tr.dataset.manid); if (m) m.amount = v; }
+    else return;
+    markDirty(); renderLines(side);
+  }
   function onLineInput(e) {
     const tr = e.target.closest('tr[data-key]'); if (!tr) return;
     const side = tr.dataset.side, key = tr.dataset.key, st = stateOf(side, key), f = e.target.dataset.f;
@@ -4841,6 +4996,10 @@
       }
       else if (a === 'archive') archiveProposal();
       else if (a === 'addmanual') addManual(b.dataset.side);
+      else if (a === 'editline') openEdit(b.dataset.side, b.dataset.key, false);
+      else if (a === 'editmain') openEdit(b.dataset.side, b.dataset.main, true);
+      else if (a === 'editsave') saveEdit();
+      else if (a === 'editcancel') closeEdit();
       else if (a === 'usesug') setMatch(b.dataset.side, b.dataset.hk, suggestLine(b.dataset.side, b.dataset.hk));
       else if (a === 'unalias') setMatch(b.dataset.side, b.dataset.hk, null);
       else if (a === 'acceptsug') acceptSuggestions(b.dataset.side);
@@ -4864,7 +5023,9 @@
       if (t.id === 'wz-basis' || t.id === 'wz-infl' || t.id === 'wz-round' || t.id === 'wz-cutoff' || t.id === 'wz-curmode') { markDirty(); recomputeAll(); return; }
       if (t.id === 'wz-bs-paper') { bsPaper = PAPERS[t.value] ? t.value : 'a4'; return; }
       if (t.name === 'wz-mf') { $('wz-pane-misc').dataset.filter = t.value; renderMisc(); return; }
-      if (t.closest('tr[data-man]')) onManualInput(e);
+      if (t.closest('#wz-edit-overlay')) return;
+      if (t.closest('tr[data-new]')) onNewLineInput(e);
+      else if (t.closest('tr[data-man]')) onManualInput(e);
       else if (t.closest('#wz-pane-cash')) onCashInput(e);
       else if (t.dataset.f === 'alias') { if (t.value) setMatch(t.closest('tr[data-key]').dataset.side, t.value, t.closest('tr[data-key]').dataset.key); }
       else if (t.closest('#wz-pane-income, #wz-pane-expense, #wz-pane-basis')) onLineInput(e);
