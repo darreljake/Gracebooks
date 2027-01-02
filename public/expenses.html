@@ -582,10 +582,17 @@
       const text = subSelect.options[subSelect.selectedIndex].text.toLowerCase();
       const isSalary = text.includes('salary') || text.includes('salaries') || text.includes('support') || text.includes('allowance');
       
-      document.getElementById('tithe-container').style.display = isSalary ? 'block' : 'none';
-      document.getElementById('sss-container').style.display = isSalary ? 'block' : 'none';
+      // A record being edited that already carries deductions (or is an
+      // earning row from Smart Payroll) keeps its Tithe/SSS whatever its budget
+      // line is called ("13th Month Pay" and the like): clearing them here
+      // would save net pay = gross and drop them from Deductions Payable.
+      const rec = editingExpenseOriginal;
+      const showDeductions = isSalary || !!(rec && ((rec.isPayrollGenerated && !rec.isBenefit) || rec.workersTithe || rec.sssDeduction));
+
+      document.getElementById('tithe-container').style.display = showDeductions ? 'block' : 'none';
+      document.getElementById('sss-container').style.display = showDeductions ? 'block' : 'none';
       
-      if (!isSalary) {
+      if (!showDeductions) {
           document.getElementById('exp-tithe').value = '';
           document.getElementById('exp-sss').value = '';
       }
