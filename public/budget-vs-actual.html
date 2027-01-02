@@ -308,6 +308,7 @@
       </div>
       
       <select id="sel-month" onchange="renderAll()"></select>
+      <button type="button" class="period-btn" onclick="printSavedBudget()" title="Print the selected year's budget">🖨️ Print Budget</button>
     </div>
   </div>
 
@@ -621,6 +622,7 @@
   .wiz-table.wz-t tr.wz-group td { background: #f4f6f7; font-weight: 700; color: #1a5276; font-size: 12px; }
   .wiz-table.wz-t tr.wz-total td { background: #eaf2f8; font-weight: 700; }
   .wiz-table.wz-t td.wz-sub { padding-left: 22px; }
+  .wz-t input.wz-newname { min-width: 180px; font-weight: 600; }
   .wz-edit { border: 0; background: none; cursor: pointer; font-size: 12px; padding: 0 2px; }
   .wz-edit-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
   .wz-edit-box { background: #fff; border-radius: 10px; padding: 18px; width: 100%; max-width: 380px; max-height: 100%; overflow: auto; }
@@ -3425,7 +3427,9 @@
           const one = !manual && f.mine.length === 1 ? f.mine[0] : null;
           const input = one ? `<input type="number" class="wiz-input wz-amt" data-f="miscamt" value="${one.amt}">`
             : manual ? `<input type="number" class="wiz-input wz-amt" data-f="manamt" value="${Math.round(Number(manual.amount) || 0)}">` : peso(f.prop);
-          body += `<tr data-new="${esc(key)}" data-side="${side}"${one ? ` data-mid="${esc(one.it.id)}"` : ''}${manual ? ` data-manid="${esc(manual.id)}"` : ''}><td${ind}>${esc(label)} <span class="wz-badge wz-possible">bago</span><div class="wz-muted">${manual ? 'Idinagdag mo (Add a new line)' : 'In-Include mula sa Miscellaneous review'}</div></td>${histCells}<td class="n">${dash}</td><td></td><td class="n">${dash}</td><td>${dash}</td><td></td><td class="n">${input}</td><td class="n">${deltaHtml(f.prop, 0)}</td><td class="wz-muted">${esc(manual ? manual.note : f.mine.map(a => (miscState[a.it.id] || {}).note).filter(Boolean).join('; '))}</td></tr>`;
+          const nameCell = one || manual ? `<input type="text" class="wz-text wz-newname" data-f="newname" maxlength="80" value="${esc(label)}" aria-label="Pangalan ng line sa budget" title="Palitan ang pangalan">` : esc(label);
+          const from = !manual && f.mine.some(a => a.it.label !== label) ? `: ${f.mine.map(a => esc(a.it.label)).join(', ')}` : '';
+          body += `<tr data-new="${esc(key)}" data-side="${side}"${one ? ` data-mid="${esc(one.it.id)}"` : ''}${manual ? ` data-manid="${esc(manual.id)}"` : ''}><td${ind}>${nameCell} <span class="wz-badge wz-possible">bago</span><div class="wz-muted">${manual ? 'Idinagdag mo (Add a new line)' : 'In-Include mula sa Miscellaneous review' + from}</div></td>${histCells}<td class="n">${dash}</td><td></td><td class="n">${dash}</td><td>${dash}</td><td></td><td class="n">${input}</td><td class="n">${deltaHtml(f.prop, 0)}</td><td class="wz-muted">${esc(manual ? manual.note : f.mine.map(a => (miscState[a.it.id] || {}).note).filter(Boolean).join('; '))}</td></tr>`;
           return;
         }
         const c = f.c, st = stateOf(side, key), p = proposed(side, key);
@@ -3492,6 +3496,7 @@
     // historical categories counted into these lines keep pointing at them
     const histMoves = Object.keys(histCats[side]).map(hk => [hk, mapOf(side, hk)]).filter(x => moving.has(x[1]));
     el.dataset.busy = '1';
+    const miscMoves = additions().filter(a => a.it.side === side && moving.has(a.key));
     const done = await applyRenames(side, pairs, (nEntries, others) => confirm(
       `${pairs.map(p => `"${p[0]}" → "${p[1]}"`).join('\n')}\n\n${nEntries} entr${nEntries === 1 ? 'y' : 'ies'} at ${others.length} ibang taon na budget ang ililipat din.\n\nItuloy?`) ? true : null);
     if (!done) { delete el.dataset.busy; return; }
@@ -3504,6 +3509,7 @@
       if (st.target.startsWith('add:') && map.has(st.target.slice(4))) st.target = 'add:' + map.get(st.target.slice(4));
       else if (mainOnly && st.target === 'new:' + key) st.target = 'new:' + newMain;
     });
+    miscMoves.forEach(a => { miscState[a.it.id].target = 'add:' + map.get(a.key); });
     if (mainOnly) manualLines.forEach(m => { if (m.side === side && m.main === key) m.main = newMain; });
     closeEdit(); fillBulkScope(); recomputeAll();
     const f = draftMeta && draftMeta.finalizedAt ? { finalizedAt: draftMeta.finalizedAt, finalizedBy: draftMeta.finalizedBy || null } : {};
@@ -3885,7 +3891,7 @@
           <td>${levelBadge(it.level)}<div class="wz-why">${esc(it.why)}</div></td>
           <td><select class="wz-sel" data-m="decision">${DECISIONS.map(d => `<option value="${d.id}"${d.id === dec ? ' selected' : ''}>${d.label}</option>`).join('')}</select></td>
           <td class="n">${dec === 'recur' ? `<input type="number" class="wiz-input wz-amt" data-m="amount" value="${amt}">` : `<span class="wz-muted">${peso(it.suggested)} suggested</span>`}</td>
-          <td>${dec === 'recur' ? `<select class="wz-sel" data-m="target">${targetOptions(side, st.target || '')}</select>${st.target ? '' : '<div class="wz-up">Pumili kung saan ilalagay</div>'}` : '<span class="wz-muted">–</span>'}</td>
+          <td>${dec === 'recur' ? `<select class="wz-sel" data-m="target">${targetOptions(side, st.target || '')}</select>${st.target ? '' : '<div class="wz-up">Pumili kung saan ilalagay</div>'}${(st.target || '').startsWith('add:') ? '' : `<div class="wz-muted" style="margin-top:6px;">Pangalan sa budget (puwedeng gawing pormal):</div><input type="text" class="wz-text" data-m="name" maxlength="80" value="${esc(st.name || '')}" placeholder="${esc(it.label)}">`}` : '<span class="wz-muted">–</span>'}</td>
           <td><input type="text" class="wz-text" data-m="note" maxlength="300" value="${esc(st.note || '')}" placeholder="Dahilan (optional)"></td></tr>`;
       });
       html += '</tbody></table></div>';
@@ -3980,6 +3986,8 @@
   }
 
   // ── preview ──
+  const cleanName = t => String(t || '').replace(/\s+/g, ' ').trim().replace(/\s-\s/g, ' – ').slice(0, 80);
+  const miscName = it => cleanName((miscState[it.id] || {}).name) || it.label;
   function additions() {
     const out = [];
     miscItems.forEach(it => {
@@ -3988,7 +3996,7 @@
       const t = st.target || '';
       let key = null, mode = null;
       if (t.startsWith('add:')) { key = t.slice(4); mode = 'add'; }
-      else if (t.startsWith('new:')) { const m = t.slice(4); key = m ? `${m} - ${it.label}` : it.label; mode = lines(it.side).includes(key) ? 'add' : 'new'; }
+      else if (t.startsWith('new:')) { const m = t.slice(4); key = m ? `${m} - ${miscName(it)}` : miscName(it); mode = lines(it.side).includes(key) ? 'add' : 'new'; }
       out.push({ it, amt, key, mode });
     });
     return out;
@@ -4135,7 +4143,7 @@
         if (draft.cash.target !== null && draft.cash.target !== undefined && Number.isFinite(Number(draft.cash.target))) fcState.target = Number(draft.cash.target);
         if (Array.isArray(draft.cash.fund)) fcState.fund = Array.from({ length: 12 }, (_, i) => Math.round(Number(draft.cash.fund[i]) || 0));
       }
-      (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '' }; });
+      (draft.misc || []).forEach(m => { if (m && m.id) miscState[m.id] = { decision: m.decision || '', amount: m.amount ?? null, target: m.target || '', note: m.note || '', name: m.name || '' }; });
       draftMeta = draft;
       $('wz-status').textContent = `Draft loaded (saved ${String(draft.updatedAt || '').slice(0, 10)}${draft.updatedBy && draft.updatedBy.name ? ' by ' + draft.updatedBy.name : ''}${draft.finalizedAt ? ' · finalized ' + String(draft.finalizedAt).slice(0, 10) : ''}).`;
     }
@@ -4151,9 +4159,9 @@
     const user = firebase.auth().currentUser;
     const linesOut = [];
     SIDES.forEach(side => lines(side).forEach(k => { const st = stateOf(side, k); linesOut.push({ side, key: k, method: st.method, infl: st.infl === '' ? null : (st.infl ?? null), amount: st.method === 'manual' ? Math.round(Number(st.amount) || 0) : null, proposed: proposed(side, k), note: String(st.note || '').slice(0, 300), confirm: !!st.confirm }); }));
-    const miscOut = Object.entries(miscState).filter(([, v]) => v && (v.decision || v.note)).map(([id, v]) => {
+    const miscOut = Object.entries(miscState).filter(([, v]) => v && (v.decision || v.note || v.name)).map(([id, v]) => {
       const it = miscItems.find(i => i.id === id);
-      return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), suggestion: it ? it.level : '' };
+      return { id, side: it ? it.side : id.split('|')[0], label: it ? it.label : id.split('|').slice(1).join('|'), decision: v.decision || '', amount: v.amount === '' ? null : (v.amount ?? null), target: v.target || '', note: String(v.note || '').slice(0, 300), name: cleanName(v.name), suggestion: it ? it.level : '' };
     });
     const manualOut = manualLines.filter(m => m.name).map(m => ({ id: m.id, side: m.side, main: m.main || '', name: m.name, amount: Math.round(Number(m.amount) || 0), note: String(m.note || '').slice(0, 300), desc: String(m.desc || '').slice(0, 500), confirm: !!m.confirm }));
     return { year, basisYears: settings().basis, manual: manualOut, cash: { mode: fcState.mode, opening: fcState.opening === null ? null : Math.round(Number(fcState.opening) || 0), target: fcState.target === null ? null : Math.round(Number(fcState.target) || 0), fund: fcState.fund.map(v => Math.round(Number(v) || 0)) }, inflation: Number.isFinite(settings().infl) ? settings().infl : 0, roundTo: settings().roundTo,
@@ -4489,7 +4497,7 @@
     // ── Page 4: decisions (only what the Committee must act on; the rest is in the technical pages) ──
     const miscList = (arr, withAmt) => `<table class="plain"><thead><tr><th>Item</th><th>Past years (${allYears.slice(-3).map(yi => yi.y).join(' / ')})</th>${withAmt ? `<th class="n">${year} amount</th>` : ''}<th>Notes</th></tr></thead><tbody>${arr.map(i => {
       const a = additions().find(x => x.it.id === i.id); const st = miscState[i.id] || {};
-      return `<tr><td>${esc(i.label)} <span class="note">(${i.side === 'income' ? 'coming in' : 'going out'})</span></td><td class="note">${allYears.slice(-3).map(yi => Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–').join(' / ')}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
+      return `<tr><td>${esc(withAmt ? miscName(i) : i.label)} <span class="note">(${i.side === 'income' ? 'coming in' : 'going out'})</span></td><td class="note">${allYears.slice(-3).map(yi => Math.abs(i.byYear[yi.y] || 0) >= 0.005 ? peso(i.byYear[yi.y]) : '–').join(' / ')}</td>${withAmt ? `<td class="n">${a ? peso(a.amt) : '–'}</td>` : ''}<td class="note">${esc(st.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
     h += `<div class="page"><h2>${P.decide}. Decisions needed</h2><div class="sub">What the Committee should look at before the budget is final.</div>`;
     h += `<h3>Ending balance and fundraising target</h3><p>Approve the target ending balance of <b>${cashPeso(fcs.target)}</b> on December 31, ${year}${gap ? `, the fundraising target of <b>${peso(gap)}</b>, and the fundraiser months on page ${P.month}` : ' (reached without fundraising)'}.</p>`;
     if (conf.length) h += `<h3>Waiting for the District / Annual Conference</h3><table class="plain"><thead><tr><th>Line</th><th class="n">Amount for now</th><th>Notes</th></tr></thead><tbody>${conf.map(x => `<tr><td>${esc(x.k)}</td><td class="n">${peso(x.p)}</td><td class="note">${esc(x.st.note || '')}</td></tr>`).join('')}</tbody></table>`;
@@ -4943,6 +4951,11 @@
   // ── events (delegated; no user text inside inline handlers) ──
   function onNewLineInput(e) {
     const tr = e.target.closest('tr[data-new]'); if (!tr) return;
+    if (e.target.dataset.f === 'newname') {
+      const name = cleanName(e.target.value), m = manualLines.find(x => x.id === tr.dataset.manid), st = miscState[tr.dataset.mid];
+      if (m) { if (name) m.name = name; } else if (st) st.name = name;   // blank = back to the original name
+      markDirty(); renderLines(tr.dataset.side); return;
+    }
     const v = Math.round(Number(e.target.value) || 0), side = tr.dataset.side;
     if (e.target.dataset.f === 'miscamt') { const st = miscState[tr.dataset.mid]; if (st) st.amount = v; }
     else if (e.target.dataset.f === 'manamt') { const m = manualLines.find(x => x.id === tr.dataset.manid); if (m) m.amount = v; }
@@ -4963,16 +4976,47 @@
   function onMiscInput(e) {
     const tr = e.target.closest('tr[data-mid]'); if (!tr) return;
     const id = tr.dataset.mid, f = e.target.dataset.m; if (!f) return;
-    const st = miscState[id] || (miscState[id] = { decision: '', amount: null, target: '', note: '' });
+    const st = miscState[id] || (miscState[id] = { decision: '', amount: null, target: '', note: '', name: '' });
     if (f === 'decision') {
       st.decision = e.target.value;
       if (st.decision === 'recur' && !st.target) { const it = miscItems.find(i => i.id === id); if (it && it.side === 'income' && lines('income').some(k => mainOf(k) === 'Occasional Offering')) st.target = 'new:Occasional Offering'; }
     } else if (f === 'amount') st.amount = e.target.value === '' ? null : Math.round(Number(e.target.value) || 0);
     else if (f === 'target') st.target = e.target.value;
+    else if (f === 'name') st.name = cleanName(e.target.value);
     else if (f === 'note') { st.note = e.target.value; markDirty(); return; }
     markDirty(); buildMisc(); renderMisc();
   }
+  // The budget as it stands on the page (after Finalize and any edits in Setup Budget), same layout as the wizard's
+  // "Print budget only". A shortfall shows as the fundraising target, so the two sides tie.
+  function printSavedBudget() {
+    saveTempInputs();
+    const side = sd => {
+      const b = budgets[sd] || {};
+      const keys = [...new Set((accountOrder[sd] || []).concat(Object.keys(b)))].filter(k => Number(b[k]) || 0);
+      let rows = '', tot = 0;
+      grouped(keys).forEach(g => {
+        const sub = g.keys.reduce((t, k) => t + Number(b[k]), 0); tot += sub;
+        rows += `<tr class="fb-main"><td>${esc(g.folder ? g.m : g.keys[0])}</td><td class="n"></td><td class="n">${peso2(sub)}</td></tr>`;
+        if (g.folder) g.keys.forEach(k => { rows += `<tr><td class="fb-sub">${esc(subLabel(k, g))}</td><td class="n">${peso2(Number(b[k]))}</td><td class="n"></td></tr>`; });
+      });
+      return { rows, tot };
+    };
+    const I = side('income'), E = side('expense');
+    if (!I.rows && !E.rows) { alert(`Wala pang budget amounts para sa ${currentYear}.`); return; }
+    const line = (cls, label, v) => `<tr class="${cls}"><td>${label}</td><td class="n"></td><td class="n">${peso2(v)}</td></tr>`;
+    const diff = Math.round((I.tot - E.tot) * 100) / 100;
+    const table = `<table class="fb"><thead><tr><th>Budget line</th><th class="n">Detail</th><th class="n">${currentYear}</th></tr></thead><tbody>
+      <tr class="fb-head"><td colspan="3">INCOME</td></tr>${I.rows}${diff < 0 ? line('fb-main', 'Fundraising (target)', -diff) : ''}
+      ${line('fb-tot', 'TOTAL INCOME', diff < 0 ? E.tot : I.tot)}
+      <tr class="fb-head"><td colspan="3">EXPENSES</td></tr>${E.rows}
+      ${line('fb-tot', 'TOTAL EXPENSES', E.tot)}${diff > 0 ? line('fb-tot', 'SURPLUS', diff) : ''}</tbody></table>`;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups for this page to print the budget.'); return; }
+    w.document.open(); w.document.write(buildReportSnapshotShell(`${currentYear} Budget`, `January - December ${currentYear}`, FB_CSS + table)); w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* user can print from the tab */ } }, 400);
+  }
   function boot() {
+    window.printSavedBudget = printSavedBudget;
     window.openBudgetWizard = open;
     window.closeBudgetWizard = close;
     const modal = $('wizardModal');
