@@ -308,6 +308,7 @@
       </div>
       
       <select id="sel-month" onchange="renderAll()"></select>
+      <button type="button" class="period-btn" onclick="printSavedBudget()" title="Print the selected year's budget">🖨️ Print Budget</button>
     </div>
   </div>
 
@@ -4985,7 +4986,37 @@
     else if (f === 'note') { st.note = e.target.value; markDirty(); return; }
     markDirty(); buildMisc(); renderMisc();
   }
+  // The budget as it stands on the page (after Finalize and any edits in Setup Budget), same layout as the wizard's
+  // "Print budget only". A shortfall shows as the fundraising target, so the two sides tie.
+  function printSavedBudget() {
+    saveTempInputs();
+    const side = sd => {
+      const b = budgets[sd] || {};
+      const keys = [...new Set((accountOrder[sd] || []).concat(Object.keys(b)))].filter(k => Number(b[k]) || 0);
+      let rows = '', tot = 0;
+      grouped(keys).forEach(g => {
+        const sub = g.keys.reduce((t, k) => t + Number(b[k]), 0); tot += sub;
+        rows += `<tr class="fb-main"><td>${esc(g.folder ? g.m : g.keys[0])}</td><td class="n"></td><td class="n">${peso2(sub)}</td></tr>`;
+        if (g.folder) g.keys.forEach(k => { rows += `<tr><td class="fb-sub">${esc(subLabel(k, g))}</td><td class="n">${peso2(Number(b[k]))}</td><td class="n"></td></tr>`; });
+      });
+      return { rows, tot };
+    };
+    const I = side('income'), E = side('expense');
+    if (!I.rows && !E.rows) { alert(`Wala pang budget amounts para sa ${currentYear}.`); return; }
+    const line = (cls, label, v) => `<tr class="${cls}"><td>${label}</td><td class="n"></td><td class="n">${peso2(v)}</td></tr>`;
+    const diff = Math.round((I.tot - E.tot) * 100) / 100;
+    const table = `<table class="fb"><thead><tr><th>Budget line</th><th class="n">Detail</th><th class="n">${currentYear}</th></tr></thead><tbody>
+      <tr class="fb-head"><td colspan="3">INCOME</td></tr>${I.rows}${diff < 0 ? line('fb-main', 'Fundraising (target)', -diff) : ''}
+      ${line('fb-tot', 'TOTAL INCOME', diff < 0 ? E.tot : I.tot)}
+      <tr class="fb-head"><td colspan="3">EXPENSES</td></tr>${E.rows}
+      ${line('fb-tot', 'TOTAL EXPENSES', E.tot)}${diff > 0 ? line('fb-tot', 'SURPLUS', diff) : ''}</tbody></table>`;
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups for this page to print the budget.'); return; }
+    w.document.open(); w.document.write(buildReportSnapshotShell(`${currentYear} Budget`, `January - December ${currentYear}`, FB_CSS + table)); w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* user can print from the tab */ } }, 400);
+  }
   function boot() {
+    window.printSavedBudget = printSavedBudget;
     window.openBudgetWizard = open;
     window.closeBudgetWizard = close;
     const modal = $('wizardModal');
