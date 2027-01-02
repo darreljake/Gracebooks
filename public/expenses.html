@@ -353,6 +353,15 @@
         <label style="color: #2874a6;">SSS Ded. (₱)</label>
         <input type="number" id="exp-sss" placeholder="0.00" step="0.01" style="border-color: #2874a6;" />
       </div>
+      <!-- Only while editing a Smart Payroll earning row (setPayrollDeductionFields) -->
+      <div class="form-group" id="decker-container" style="display:none; background: #fef5e7; padding: 10px; border-radius: 6px; border: 1px dashed #b9770e;">
+        <label style="color: #b9770e;">Decker Ded. (₱)</label>
+        <input type="number" id="exp-decker" placeholder="0.00" min="0" step="0.01" style="border-color: #b9770e;" />
+      </div>
+      <div class="form-group" id="bop-container" style="display:none; background: #f4ecf7; padding: 10px; border-radius: 6px; border: 1px dashed #7d3c98;">
+        <label style="color: #7d3c98;">BOP Ded. (₱)</label>
+        <input type="number" id="exp-bop" placeholder="0.00" min="0" step="0.01" style="border-color: #7d3c98;" />
+      </div>
       
       <div class="form-group">
         <label>Status</label>
@@ -582,13 +591,53 @@
       const text = subSelect.options[subSelect.selectedIndex].text.toLowerCase();
       const isSalary = text.includes('salary') || text.includes('salaries') || text.includes('support') || text.includes('allowance');
       
-      document.getElementById('tithe-container').style.display = isSalary ? 'block' : 'none';
-      document.getElementById('sss-container').style.display = isSalary ? 'block' : 'none';
+      // A record being edited that already carries deductions (or is an
+      // earning row from Smart Payroll) keeps its Tithe/SSS whatever its budget
+      // line is called ("13th Month Pay" and the like): clearing them here
+      // would save net pay = gross and drop them from Deductions Payable.
+      const rec = editingExpenseOriginal;
+      const showDeductions = isSalary || !!(rec && ((rec.isPayrollGenerated && !rec.isBenefit) || rec.workersTithe || rec.sssDeduction));
+
+      document.getElementById('tithe-container').style.display = showDeductions ? 'block' : 'none';
+      document.getElementById('sss-container').style.display = showDeductions ? 'block' : 'none';
       
-      if (!isSalary) {
+      if (!showDeductions) {
           document.getElementById('exp-tithe').value = '';
           document.getElementById('exp-sss').value = '';
       }
+  }
+
+  // Decker/BOP inputs exist only for a Smart Payroll earning row being edited:
+  // Deductions Payable ignores deductions on any other expense. Any other
+  // named deduction on the row has no input; it is shown in the edit banner
+  // so the same amount is not typed in twice. Pass null to hide and clear.
+  function isPayrollEarningRow(record) {
+      return !!(record && record.isPayrollGenerated && !record.isBenefit);
+  }
+
+  // Payroll generated before 2026-08-25 subtracted Decker/BOP from net pay
+  // without storing which deduction it was. Saving such a row from its named
+  // parts alone would raise net pay and drop the amount from Deductions
+  // Payable, so the unnamed part is prefilled: BOP for the Pastor, else Decker.
+  function unnamedPayrollDeduction(record) {
+      const netPay = parseFloat(record && record.netPay);
+      if (!isPayrollEarningRow(record) || !Number.isFinite(netPay)) return 0;
+      const named = ['workersTithe', 'sssDeduction', 'deckerDeduction', 'bopDeduction', 'otherDeductionAmount']
+          .reduce((sum, k) => sum + (Number(record[k]) || 0), 0);
+      const gap = Math.round(((Number(record.amount) || 0) - netPay - named) * 100) / 100;
+      return gap > 0 ? gap : 0;
+  }
+
+  function setPayrollDeductionFields(record) {
+      const show = isPayrollEarningRow(record);
+      const unnamed = unnamedPayrollDeduction(record);
+      const isPastor = !!record && record.role === 'Pastor';
+      const decker = show ? (Number(record.deckerDeduction) || 0) + (isPastor ? 0 : unnamed) : 0;
+      const bop = show ? (Number(record.bopDeduction) || 0) + (isPastor ? unnamed : 0) : 0;
+      document.getElementById('decker-container').style.display = show ? 'block' : 'none';
+      document.getElementById('bop-container').style.display = show ? 'block' : 'none';
+      document.getElementById('exp-decker').value = decker || '';
+      document.getElementById('exp-bop').value = bop || '';
   }
 
   function loadRecurringExpense() {
@@ -749,6 +798,7 @@
       document.getElementById('exp-amount').value = '';
       document.getElementById('exp-tithe').value = '';
       document.getElementById('exp-sss').value = '';
+      setPayrollDeductionFields(null);
       document.getElementById('exp-particular').value = '';
       document.getElementById('exp-payee').value = '';
       document.getElementById('exp-receipt').value = '';
@@ -789,12 +839,15 @@
       document.getElementById('exp-amount').value = record.amount || '';
       document.getElementById('exp-tithe').value = record.workersTithe || '';
       document.getElementById('exp-sss').value = record.sssDeduction || '';
+      setPayrollDeductionFields(record);
       document.getElementById('exp-status').value = record.status || 'Paid';
       document.getElementById('exp-receipt').value = '';
       updateReceiptPreview();
 
       document.getElementById('edit-banner').style.display = 'flex';
-      document.getElementById('edit-banner-text').textContent = `Editing ${record.date || ''} expense. Select a receipt only if you want to replace the current file.`;
+      document.getElementById('edit-banner-text').textContent = `Editing ${record.date || ''} expense. Select a receipt only if you want to replace the current file.`
+          + (isPayrollEarningRow(record) && record.otherDeductionAmount ? ` This payroll also has another deduction, kept as is: ${record.otherDeductionName || 'Other'} ₱${record.otherDeductionAmount}.` : '')
+          + (unnamedPayrollDeduction(record) ? ` ₱${unnamedPayrollDeduction(record)} was already taken from net pay without a name; it is filled in as ${record.role === 'Pastor' ? 'BOP' : 'Decker'} - check it before saving.` : '');
       document.getElementById('save-btn').textContent = 'Update Expense';
       window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -978,6 +1031,14 @@
     if (!validateReceiptFile(receiptFile)) return;
     if (!canManageExpenses()) return alert(`Only the Treasurer can save expenses with receipts.\n\n${getReceiptUploadDiagnostics(receiptFile)}`);
 
+    const canEditPayrollDeds = !!editingExpenseId && isPayrollEarningRow(editingExpenseOriginal);
+    const deckerInput = parseFloat(document.getElementById('exp-decker').value) || 0;
+    const bopInput = parseFloat(document.getElementById('exp-bop').value) || 0;
+    if (canEditPayrollDeds) {
+      if (deckerInput < 0 || bopInput < 0) return alert('Deductions cannot be negative.');
+      if (tithe + sss + deckerInput + bopInput + (Number(editingExpenseOriginal.otherDeductionAmount) || 0) > amount + 0.005) return alert('Total deductions are more than the gross amount.');
+    }
+
     btn.disabled = true;
     btn.textContent = editingExpenseId ? 'Updating...' : 'Saving...';
     try {
@@ -985,14 +1046,13 @@
       // payroll identity fields, otherwise it silently drops out of the
       // Payslips page (which filters strictly on isPayrollGenerated === true).
       const isEditingPayrollRow = !!(editingExpenseId && editingExpenseOriginal && editingExpenseOriginal.isPayrollGenerated);
-      // Editing a payroll row must not silently discard the Decker/BOP/other
-      // per-type deduction that Smart Payroll recorded on it - this form has
-      // no inputs for those, so anything other than "carry the original value
-      // forward" would wipe a real withheld amount off the record. Net pay has
-      // to keep subtracting it too, matching how Smart Payroll computed it
-      // originally, or editing would silently inflate net pay by that amount.
-      const preservedDecker = isEditingPayrollRow ? (editingExpenseOriginal.deckerDeduction || 0) : 0;
-      const preservedBop = isEditingPayrollRow ? (editingExpenseOriginal.bopDeduction || 0) : 0;
+      // Decker/BOP come from their own inputs on a payroll earning row. The
+      // "other" named deduction (and Decker/BOP on a benefit row, which shows
+      // no inputs) has none, so its original value is carried forward - anything
+      // else would wipe a real withheld amount off the record. Net pay keeps
+      // subtracting all of them, matching how Smart Payroll computes it.
+      const deckerDed = canEditPayrollDeds ? deckerInput : (isEditingPayrollRow ? (editingExpenseOriginal.deckerDeduction || 0) : 0);
+      const bopDed = canEditPayrollDeds ? bopInput : (isEditingPayrollRow ? (editingExpenseOriginal.bopDeduction || 0) : 0);
       const preservedOtherAmount = isEditingPayrollRow ? (editingExpenseOriginal.otherDeductionAmount || 0) : 0;
 
       const dbPayload = {
@@ -1003,11 +1063,11 @@
         amount: amount,
         workersTithe: tithe,
         sssDeduction: sss,
-        deckerDeduction: preservedDecker,
-        bopDeduction: preservedBop,
+        deckerDeduction: deckerDed,
+        bopDeduction: bopDed,
         otherDeductionName: isEditingPayrollRow ? (editingExpenseOriginal.otherDeductionName || '') : '',
         otherDeductionAmount: preservedOtherAmount,
-        netPay: (amount - tithe - sss - preservedDecker - preservedBop - preservedOtherAmount),
+        netPay: (amount - tithe - sss - deckerDed - bopDed - preservedOtherAmount),
         payment: document.getElementById('exp-payment').value,
         targetAccId: document.getElementById('exp-payment').value,
         payee: document.getElementById('exp-payee').value,
